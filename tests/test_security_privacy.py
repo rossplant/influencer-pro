@@ -186,6 +186,76 @@ def test_admin_view_as_is_audited(monkeypatch):
     assert any(row["action"] == "view_as" and shop["id"] in row["target"] for row in db.memory_admin_audit)
 
 
+def _enforce_setup(monkeypatch):
+    monkeypatch.setattr(
+        account_security,
+        "setup_required",
+        lambda role, email: account_security.enrolment_required(role) and not account_security.factor_enabled(role, email),
+    )
+
+
+def test_authenticator_setup_is_required_before_any_other_supplier_or_admin_page(monkeypatch):
+    monkeypatch.setenv("SESSION_SECRET", "test-session-secret")
+    monkeypatch.setenv("ADMIN_EMAIL", "admin@example.com")
+    monkeypatch.setenv("ADMIN_SETUP_TOKEN", "setup-token")
+    gate = TestClient(main.app)
+    gate.post("/admin/setup", json={"token": "setup-token", "password": "correct horse battery", "password_confirm": "correct horse battery"})
+    logged = gate.post("/admin/login", json={"email": "admin@example.com", "password": "correct horse battery"})
+    admin_cookie = {"Cookie": f"plantr_admin={logged.cookies.get('plantr_admin')}"}
+    shop = gate.post("/shops", json={"name": "Gated Shop"}).json()
+    token = auth.issue_form_token("admin")
+    sellers = {}
+    for email in ("supplier@example.com", "teammate@example.com"):
+        created = gate.post(
+            f"/admin/api/shops/{shop['id']}/login",
+            json={"csrf_token": token, "email": email, "password": "correct horse battery", "password_confirm": "correct horse battery"},
+            headers=admin_cookie,
+        )
+        assert created.status_code == 200
+        page = gate.get("/seller")
+        csrf = page.text.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
+        signed = gate.post(
+            "/seller/login",
+            data={"email": email, "password": "correct horse battery", "csrf_token": csrf},
+            follow_redirects=False,
+        )
+        sellers[email] = {"Cookie": signed.headers["set-cookie"].split(";", 1)[0]}
+        gate.cookies.clear()
+    _enforce_setup(monkeypatch)
+    for email, cookie in sellers.items():
+        for path in ("/seller/products", "/seller/samples", "/dashboard/catalogue/listing-studio", "/seller/api/collabs"):
+            blocked = gate.get(path, headers=cookie, follow_redirects=False)
+            assert blocked.status_code == 303, email
+            assert blocked.headers["location"] == "/seller/security"
+        setup = gate.get("/seller/security", headers=cookie, follow_redirects=False)
+        assert setup.status_code == 200
+        assert "Authenticator app" in setup.text
+        assert gate.get("/health", headers=cookie).json()["status"] == "Plantr Collab API running"
+        assert gate.get("/assets/plantr.css", headers=cookie, follow_redirects=False).status_code == 200
+    secret = account_security.start_factor("seller", "supplier@example.com")
+    account_security.confirm_factor("seller", "supplier@example.com", account_security.totp_code(_decode_secret(secret["secret"])))
+    opened = gate.get("/seller/products", headers=sellers["supplier@example.com"], follow_redirects=False)
+    assert opened.status_code == 200
+    assert opened.headers.get("location") != "/seller/security"
+    csrf = gate.get("/seller/security", headers=sellers["teammate@example.com"]).text.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
+    signed_out = gate.post("/seller/logout", data={"csrf_token": csrf}, headers=sellers["teammate@example.com"], follow_redirects=False)
+    assert signed_out.status_code == 303
+    assert signed_out.headers["location"] == "/seller"
+    admin_page = gate.get("/admin/api/quality/queue", headers=admin_cookie, follow_redirects=False)
+    assert admin_page.status_code == 303
+    assert admin_page.headers["location"] == "/admin/security"
+    assert gate.get("/admin", headers=admin_cookie, follow_redirects=False).headers["location"] == "/admin/security"
+    security = gate.get("/admin/security", headers=admin_cookie, follow_redirects=False)
+    assert security.status_code == 200
+    assert "Authenticator app" in security.text
+    admin_secret = account_security.start_factor("admin", "admin@example.com")
+    account_security.confirm_factor("admin", "admin@example.com", account_security.totp_code(_decode_secret(admin_secret["secret"])))
+    assert gate.get("/admin/api/quality/queue", headers=admin_cookie, follow_redirects=False).status_code == 200
+    signed_out_admin = gate.post("/admin/logout", headers=admin_cookie, follow_redirects=False)
+    assert signed_out_admin.status_code == 200
+    assert signed_out_admin.headers.get("location") != "/admin/security"
+
+
 def _admin():
     client.post("/admin/setup", json={"token": "setup-token", "password": "correct horse battery", "password_confirm": "correct horse battery"})
     logged = client.post("/admin/login", json={"email": "admin@example.com", "password": "correct horse battery"})

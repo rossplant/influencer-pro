@@ -37,6 +37,10 @@ def _isolated(monkeypatch):
     monkeypatch.delenv("RATE_LIMIT_WINDOW_SECONDS", raising=False)
     monkeypatch.delenv("MAX_BODY_BYTES", raising=False)
     monkeypatch.setenv("HIBP_CHECK", "off")
+    import account_security
+
+    # These tests sign in as a supplier or admin that has already finished authenticator setup.
+    monkeypatch.setattr(account_security, "setup_required", lambda role, email: False)
     monkeypatch.delenv("RESEND_API_KEY", raising=False)
     monkeypatch.delenv("EMAIL_FROM", raising=False)
     monkeypatch.delenv("PILOT_START", raising=False)

@@ -100,7 +100,43 @@ def code_ok(role: str, email: str, code: str) -> bool:
 
 
 def enrolment_required(role: str) -> bool:
+    """Suppliers, seller teammates, and admins. Creatrs stay optional except for payout changes."""
     return role in {"seller", "admin"}
+
+
+def setup_required(role: str, email: str) -> bool:
+    """True until this supplier, teammate, or admin has finished authenticator setup."""
+    if not enrolment_required(role):
+        return False
+    return not factor_enabled(role, email)
+
+
+def authenticator_exempt(path: str) -> bool:
+    """Setup, recovery codes, sign-out, health, and static assets stay reachable."""
+    if path == "/health" or path.startswith("/assets/"):
+        return True
+    if path.startswith("/seller/security") or path == "/seller/logout":
+        return True
+    if path.startswith("/admin/security") or path == "/admin/logout":
+        return True
+    return False
+
+
+def setup_redirect(request, path: str) -> Optional[str]:
+    """Send a signed-in supplier or admin to authenticator setup before any other page."""
+    import auth
+    import portal
+
+    seller = portal.seller_context(request)
+    supplier_path = path.startswith("/seller") or path.startswith("/dashboard")
+    if seller and not seller.get("impersonator") and supplier_path:
+        if setup_required("seller", str(seller.get("email") or "")):
+            return "/seller/security"
+    if path.startswith("/admin"):
+        email = auth.session_email(request)
+        if email and setup_required("admin", email):
+            return "/admin/security"
+    return None
 
 
 def _find(role: str, email: str) -> Optional[dict]:

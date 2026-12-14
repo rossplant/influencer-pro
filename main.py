@@ -654,6 +654,33 @@ class StagingRobotsMiddleware:
 app.add_middleware(StagingRobotsMiddleware)
 
 
+class AuthenticatorRequiredMiddleware:
+    """Suppliers, seller teammates, and admins finish authenticator setup first."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path") or "/"
+        import account_security
+
+        if account_security.authenticator_exempt(path):
+            await self.app(scope, receive, send)
+            return
+        target = account_security.setup_redirect(Request(scope), path)
+        if target:
+            response = RedirectResponse(target, status_code=303)
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(AuthenticatorRequiredMiddleware)
+
+
 class HttpsRedirectMiddleware:
     """http:// on the public Railway host becomes https. Local tests stay on http."""
 
