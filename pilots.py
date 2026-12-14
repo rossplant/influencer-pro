@@ -454,7 +454,23 @@ def record_visit(path: str, touch_state: Optional[dict], cohort: Optional[str]) 
         db.memory_visits.append(row)
 
 
-def save_survey(*, role: str, email: Optional[str], subject_id: Optional[str], cohort_slug: str, feels_right: str, comment: str) -> dict:
+def save_survey(
+    *,
+    role: str,
+    email: Optional[str],
+    subject_id: Optional[str],
+    cohort_slug: str,
+    feels_right: str,
+    comment: str,
+    tiktok_shop_2027: str = "",
+    pay_for_matches: str = "",
+    stay_paid: str = "",
+) -> dict:
+    answers = {"yes", "no", "unsure", ""}
+    def _answer(value: str) -> str:
+        cleaned = (value or "").strip().lower()
+        return cleaned if cleaned in answers else ""
+
     row = SimpleNamespace(
         id=str(uuid.uuid4()),
         role=role,
@@ -464,6 +480,9 @@ def save_survey(*, role: str, email: Optional[str], subject_id: Optional[str], c
         week=billing_config.SURVEY_WEEK,
         feels_right=feels_right,
         comment=comment,
+        tiktok_shop_2027=_answer(tiktok_shop_2027),
+        pay_for_matches=_answer(pay_for_matches),
+        stay_paid=_answer(stay_paid),
         created_at=utcnow(),
     )
     if db.configured():
@@ -498,6 +517,35 @@ def dashboard() -> dict:
         "applications": [_public_application(row) for row in _applications()],
         "email_notice": emailer.PROVIDER_REQUIRED,
     }
+
+
+def survey_csv() -> str:
+    lines = ["role,email,tiktok_shop_2027,pay_for_matches,stay_paid,feels_right,comment,created_at"]
+    rows = list(db.memory_surveys)
+    if db.configured():
+        from sqlalchemy import select
+
+        from models import PilotSurvey
+
+        with db.session_scope() as session:
+            rows = list(session.scalars(select(PilotSurvey).order_by(PilotSurvey.created_at.asc())))
+    for row in rows:
+        comment = str(getattr(row, "comment", "") or "").replace('"', "'")
+        lines.append(
+            ",".join(
+                [
+                    str(getattr(row, "role", "") or ""),
+                    str(getattr(row, "email", "") or ""),
+                    str(getattr(row, "tiktok_shop_2027", "") or ""),
+                    str(getattr(row, "pay_for_matches", "") or ""),
+                    str(getattr(row, "stay_paid", "") or ""),
+                    str(getattr(row, "feels_right", "") or ""),
+                    f'"{comment}"',
+                    str(getattr(row, "created_at", "") or ""),
+                ]
+            )
+        )
+    return "\n".join(lines) + "\n"
 
 
 def funnel_csv() -> str:

@@ -200,6 +200,22 @@ def tier_status(sales: int, *, pilot_invite: bool = False, on: Optional[date] = 
     }
 
 
+def prefer_influencr(matches: list) -> list:
+    """After the match score, Influencr and higher sit above Contributr."""
+
+    def rank(match: dict) -> int:
+        creator = match.get("creator") or {}
+        explicit = str(creator.get("tier_key") or creator.get("earned_tier") or "")
+        if explicit:
+            return 0 if explicit == "contributr" else 1
+        sales = int(creator.get("confirmed_sales") or 0)
+        pilot = bool(creator.get("founding_number") or creator.get("signup_campaign") == "founding_curators")
+        key = tier_status(sales, pilot_invite=pilot)["key"]
+        return 0 if key == "contributr" else 1
+
+    return sorted(matches, key=lambda match: (-float(match.get("score") or match.get("match_score") or 0), -rank(match)))
+
+
 def reach_line(label: str, sales: int) -> str:
     return f"Reach {label}: {sales} confirmed sales in the last 3 months"
 

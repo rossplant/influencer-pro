@@ -294,13 +294,71 @@ def register(app) -> None:
         if not auth.session_email(request):
             raise HTTPException(status_code=401, detail="Admin session required")
         board = pilots.dashboard()
-        return HTMLResponse(_shell(f"<h1>Pilots</h1><pre>{_dump(board)}</pre><p><a href='/admin/pilots.csv'>CSV</a></p>"))
+        return HTMLResponse(_shell(f"<h1>Pilots</h1><pre>{_dump(board)}</pre><p><a href='/admin/pilots.csv'>CSV</a> <a href='/admin/pilots/surveys.csv'>Survey CSV</a></p>"))
 
     @app.get("/admin/pilots.csv")
     def admin_pilots_csv(request: Request):
         if not auth.session_email(request):
             raise HTTPException(status_code=401, detail="Admin session required")
         return Response(pilots.funnel_csv(), media_type="text/csv")
+
+    @app.get("/admin/pilots/surveys.csv")
+    def admin_survey_csv(request: Request):
+        if not auth.session_email(request):
+            raise HTTPException(status_code=401, detail="Admin session required")
+        return Response(pilots.survey_csv(), media_type="text/csv")
+
+    @app.get("/pilot/survey")
+    def pilot_survey_page(request: Request):
+        import brand_ui
+
+        body = """
+        <h1>Pilot check-in</h1>
+        <form method="post" action="/pilot/survey">
+          <fieldset>
+            <legend>Do you plan to sell on TikTok Shop Australia in 2027?</legend>
+            <label><input type="radio" name="tiktok_shop_2027" value="yes" required> Yes</label>
+            <label><input type="radio" name="tiktok_shop_2027" value="no"> No</label>
+            <label><input type="radio" name="tiktok_shop_2027" value="unsure"> Unsure</label>
+          </fieldset>
+          <fieldset>
+            <legend>Would you still pay for Plantr's hand-picked matches if you sell on TikTok Shop?</legend>
+            <label><input type="radio" name="pay_for_matches" value="yes" required> Yes</label>
+            <label><input type="radio" name="pay_for_matches" value="no"> No</label>
+            <label><input type="radio" name="pay_for_matches" value="unsure"> Unsure</label>
+          </fieldset>
+          <fieldset>
+            <legend>Do you intend to stay on a paid plan after the pilot?</legend>
+            <label><input type="radio" name="stay_paid" value="yes" required> Yes</label>
+            <label><input type="radio" name="stay_paid" value="no"> No</label>
+            <label><input type="radio" name="stay_paid" value="unsure"> Unsure</label>
+          </fieldset>
+          <button type="submit">Save answers</button>
+        </form>
+        """
+        return HTMLResponse(brand_ui.document("Pilot check-in", body))
+
+    @app.post("/pilot/survey")
+    async def pilot_survey_save(request: Request):
+        form = await request.form()
+        session = portal.seller_context(request) or portal.creator_context(request)
+        role = "seller" if session and session.get("role") == "seller" else "creator"
+        subject = session.get("subject_id") if session else None
+        email = session.get("email") if session else None
+        pilots.save_survey(
+            role=role,
+            email=email,
+            subject_id=subject,
+            cohort_slug="seller_pilot" if role == "seller" else "founding_curators",
+            feels_right="",
+            comment="",
+            tiktok_shop_2027=str(form.get("tiktok_shop_2027") or ""),
+            pay_for_matches=str(form.get("pay_for_matches") or ""),
+            stay_paid=str(form.get("stay_paid") or ""),
+        )
+        import brand_ui
+
+        return HTMLResponse(brand_ui.document("Pilot check-in", "<h1>Pilot check-in</h1><p>Saved. Thank you.</p>"))
 
     @app.post("/admin/api/applications/{application_id}/approve")
     def approve_application(application_id: str, request: Request):

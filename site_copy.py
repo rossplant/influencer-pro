@@ -23,12 +23,13 @@ CREATOR_PAGE = {
     "cohort": "founding_curators",
     "headline": "Find products you genuinely rate.",
     "subhead": "Cultivate their story, your way.",
+    "support": "Hand-picked suppliers, a sample, a due date and a clear #Ad label. Post on the apps your audience already uses.",
     "cta": "Request your invite",
     "points": (
         "Invite-only. Foundr is a permanent invite-only status, and the cohort is capped.",
         "Carefully selected suppliers in your niche, chosen to match the right Creatrs.",
         "48-hour early access is earned at Trendsettr and Headlinr. A plan does not buy it.",
-        "Your own tracking links and codes. The supplier sets the commission and pays it only on tracked sales.",
+        "Your own links and codes. The supplier sets the commission and pays it on confirmed sales.",
         "A plain Influencr badge when you hold that tier. Your Foundr number is shown once you are approved.",
         "Foundrs are at no charge from 20 November 2026 until 20 January 2027 unless cancelled, then Curatr is A$9 a month ex GST for 12 months, then A$19 a month ex GST.",
         "Membr is A$15 a month ex GST. Curatr is A$19 ex GST. Curatr Pro is A$49 ex GST.",
@@ -42,10 +43,12 @@ SUPPLIER_PAGE = {
     "cohort": "seller_pilot",
     "headline": "Sell more through the right Creatrs.",
     "subhead": "Carefully selected, then matched.",
+    "support": "Your store, your customer. Creatrs share a link or code that sends buyers to your own site, from any app.",
+    "subline": "Find, agree and manage every collab in one place. No cut of your sales.",
     "cta": "Apply for a pilot place",
     "points": (
         "Plantr Collab carefully selects suppliers and Creatrs, using criteria designed to match the right Creatrs to your products.",
-        "Track sales and pay Creatrs.",
+        "Manage collabs and pay Creatrs.",
         "Headlinr means 40+ confirmed sales in the last 3 months.",
         "Add a card at sign-up. There is no charge before 20 January 2027. We send reminders, and you can cancel any time.",
         "No product cap in the pilot.",
@@ -55,7 +58,26 @@ SUPPLIER_PAGE = {
     ),
 }
 
+SHORT_LINE = "Hand-picked matches. Your store, your customer. No cut of your sales."
+
 SHOW_TESTIMONIALS = False
+
+FAQ_SHOP_QUESTION = "Why pay for matching when TikTok Shop has its own affiliate programs?"
+FAQ_SHOP_ANSWER = (
+    "Plantr Collab gives you a hand-picked shortlist of Creatrs matched to your products, category and audience. "
+    "Sales go through your own checkout, so the customer and their data stay yours. "
+    "A sample and #Ad flow is built in, and we take no cut of your sales. You can still use other channels too."
+)
+
+
+def shop_faq_enabled() -> bool:
+    """Draft FAQ. Staging only, and only when FAQ_SHOP_ENTRY is on. Never on production."""
+    import os
+
+    import tracking
+
+    flag = os.getenv("FAQ_SHOP_ENTRY", "").strip().lower() in {"1", "true", "yes", "on"}
+    return bool(flag and tracking.staging() and not tracking.production())
 
 PRIVACY = {
     "draft": True,
@@ -81,6 +103,17 @@ def page(kind: str) -> dict:
 def landing_html(kind: str, *, token: str = "", thanks: str = "", event_id: str = "") -> str:
     spec = page(kind)
     points = "".join(f"<li>{html.escape(point)}</li>" for point in spec["points"])
+    support = html.escape(spec.get("support") or "")
+    subline = ""
+    if spec["role"] == "seller":
+        subline = f"<p>{html.escape(spec.get('subline') or '')}</p>"
+    faq = ""
+    if spec["role"] == "seller" and shop_faq_enabled():
+        faq = (
+            "<section class='faq'><p class='banner'>DRAFT</p>"
+            f"<h2>{html.escape(FAQ_SHOP_QUESTION)}</h2>"
+            f"<p>{html.escape(FAQ_SHOP_ANSWER)}</p></section>"
+        )
     testimonials = ""
     if SHOW_TESTIMONIALS:
         testimonials = "<section><h2>Stories</h2></section>"
@@ -132,9 +165,12 @@ def landing_html(kind: str, *, token: str = "", thanks: str = "", event_id: str 
       <p>{html.escape(CORE_HEADLINE)}</p>
       <h1>{html.escape(spec['headline'])}</h1>
       <p>{html.escape(spec['subhead'])}</p>
+      {subline}
+      <p>{support}</p>
       <p>Hand-picked Creatrs, matched to your products, category and audience. No cut of your sales.</p>
     </section>
     <ul>{points}</ul>
+    {faq}
     {testimonials}
     {thanks_block}
     {form}

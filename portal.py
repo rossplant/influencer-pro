@@ -200,6 +200,7 @@ def save_product(
     fact_who: str = "",
     selling_fast: bool = False,
     samples_enabled: bool = False,
+    sold_via: Optional[list] = None,
 ) -> str:
     title = (title or "").strip()
     if not title:
@@ -255,6 +256,7 @@ def save_product(
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
         product.attributes = attributes
+        product.sold_via = [item for item in (sold_via or []) if item in {"own_site", "shopify_collabs", "amazon_com_au"}]
         if creating:
             product.source = source
         elif not getattr(product, "source", None):
@@ -340,7 +342,7 @@ def run_match(shop_id: str, product_id: str) -> dict:
             status_code=422,
             detail=(
                 "Complete this product before it can be matched or used in a brief. "
-                "Add why you chose it, the value for creators, and a commission."
+                "Add why you chose it, the value for Creatrs, and a commission."
             ),
         )
     loaded = services.load_match_inputs(
@@ -359,6 +361,7 @@ def run_match(shop_id: str, product_id: str) -> dict:
         optimise_for="balanced",
         limit=10,
     )
+    outcome["matches"] = recognition.prefer_influencr(outcome["matches"])
     shortlist_id, item_ids = services.persist_rules_match(
         shop_id=shop_id,
         product_id=loaded["product_id"],
@@ -681,6 +684,24 @@ def _listing_studio_page(shop: dict, csrf: str, data: dict) -> str:
     """
 
 
+def _sold_via_label(keys: list) -> str:
+    labels = {"own_site": "Own site", "shopify_collabs": "Shopify Collabs", "amazon_com_au": "Amazon.com.au"}
+    return ", ".join(labels[key] for key in keys if key in labels)
+
+
+def _sold_via_inputs(selected: list) -> str:
+    choices = (
+        ("own_site", "Own site"),
+        ("shopify_collabs", "Shopify Collabs"),
+        ("amazon_com_au", "Amazon.com.au"),
+    )
+    boxes = []
+    for key, label in choices:
+        checked = " checked" if key in selected else ""
+        boxes.append(f"<label><input type='checkbox' name='sold_via' value='{key}'{checked}> {html.escape(label)}</label>")
+    return "".join(boxes)
+
+
 def _products_page(shop: dict, csrf: str, data: dict) -> str:
     products = data.get("products") or []
     count = len(products)
@@ -692,11 +713,14 @@ def _products_page(shop: dict, csrf: str, data: dict) -> str:
             prompt = (
                 f" <a href='/seller/products?edit={html.escape(row['id'])}'>{html.escape(catalogue.COMPLETE_PROMPT)}</a>"
             )
+        sold = _sold_via_label(row.get("sold_via") or [])
+        sold_html = f" · Sold via: {html.escape(sold)}" if sold else ""
         rows.append(
             "<li>"
             f"{html.escape(row['title'])} · {html.escape(row.get('category') or '')} · "
             f"{'' if row.get('price') is None else row.get('price')} · {html.escape(row.get('url') or '')}"
             f" · {html.escape(recognition.listing_status(row.get('attributes')))}"
+            f"{sold_html}"
             f" <a href='/seller/products?edit={html.escape(row['id'])}'>Edit</a>"
             f"{prompt}"
             "</li>"
@@ -729,7 +753,11 @@ def _products_page(shop: dict, csrf: str, data: dict) -> str:
           <label>What it is <input name="fact_what" value=""></label>
           <label>Who it is for <input name="fact_who" value=""></label>
           <label><input type="checkbox" name="selling_fast" value="yes"> Selling fast</label>
-          <label><input type="checkbox" name="samples_enabled" value="yes"> Samples are available for this product</label>
+          <label><input type="checkbox" name="samples_enabled" value="yes" {"checked" if edit.get("attributes", {}).get("samples_enabled") else ""}> Samples are available for this product</label>
+          <fieldset>
+            <legend>Sold via</legend>
+            {_sold_via_inputs(edit.get("sold_via") or [])}
+          </fieldset>
           <label>Description <textarea name="description">{html.escape(edit.get('description') or '')}</textarea></label>
           <button type="submit">Save product</button>
         </form>
@@ -907,6 +935,7 @@ def _seller_body(page: str, shop: dict, csrf: str, *, base_url: str = "", **data
         return f"""
         <h1>Home</h1>
         <p>{html.escape(supplier_copy.HOME_LINE)}</p>
+        <p>{html.escape(__import__('site_copy').SHORT_LINE)}</p>
         {__import__('usp').block()}
         <p>{html.escape(recognition.momentum_line(int(data.get('confirmed_7d') or 0)))}</p>
         <p>{html.escape(recognition.QUALITY_STANDARD_SUPPLIER)}</p>
@@ -1031,6 +1060,13 @@ def _seller_body(page: str, shop: dict, csrf: str, *, base_url: str = "", **data
         return f"""
         <h1>Collabs</h1>
         <p>{html.escape(supplier_copy.SHORTLIST_INTRO)}</p>
+        <p>{html.escape(__import__('site_copy').SHORT_LINE)}</p>
+        <fieldset>
+          <legend>How this collab is paid</legend>
+          <label><input type="radio" name="paid_via" value="plantr_tracked" checked> Plantr Collab links and codes</label>
+          <label><input type="radio" name="paid_via" value="shopify_collabs"> Shopify Collabs</label>
+        </fieldset>
+        <p>TikTok Shop is not open in Australia yet.</p>
         <p><a href="/seller/find?tier=trendsettr_or_headlinr">{html.escape(supplier_copy.FILTER_LABEL)}</a></p>
         <p><a href="/seller/creatr-tiers">What Creatr tiers mean</a></p>
         <p><a href="/seller/accepted">Accepted</a> · <a href="/seller/campaigns">Campaigns</a></p>
@@ -1094,6 +1130,7 @@ def _creator_body(page: str, profile: dict, csrf: str, *, base_url: str = "", **
         return f"""
         <h1>Home</h1>
         <p>Find products you genuinely rate. Cultivate their story, your way.</p>
+        <p>{html.escape(__import__('site_copy').SHORT_LINE)}</p>
         {audience_html}
         {__import__('usp').block()}
         <h2>How you move up</h2>
@@ -1487,6 +1524,7 @@ def _product_row(row) -> dict:
         "attributes": dict(getattr(row, "attributes", None) or {}),
         "ready": catalogue.product_is_complete(row),
         "needs_completion": catalogue.needs_completion_prompt(row),
+        "sold_via": list(getattr(row, "sold_via", None) or []),
     }
 
 
@@ -1828,7 +1866,7 @@ def _statements_page(rows: list, detail: Optional[dict], *, role: str) -> str:
         f"<li><a href='/{role}/statements/{html.escape(str(row.get('id') or ''))}'>{html.escape(str(row.get('period') or 'Statement'))}</a> "
         f"{html.escape(str(row.get('status') or ''))}</li>"
         for row in rows
-    ) or "<li>No statements yet. The monthly run creates them. <small>New</small></li>"
+    ) or "<li>No statements yet. <small>Coming soon</small></li>"
     extra = ""
     if detail:
         extra = (
@@ -1836,7 +1874,7 @@ def _statements_page(rows: list, detail: Optional[dict], *, role: str) -> str:
             f"<p>{html.escape(str(detail.get('status') or ''))}</p>"
             f"<p><a href='/{role}/statements/{html.escape(str(detail.get('id') or ''))}.csv'>Download CSV</a></p>"
         )
-    return f"<h1>Statements</h1><p>Confirmed sales, listed for the month. <small>New</small></p><ul>{items}</ul>{extra}"
+    return f"<h1>Statements</h1><p>Confirmed sales, listed for the month. <small>Coming soon</small></p><ul>{items}</ul>{extra}"
 
 
 def content_kit_page(row: dict, *, base_url: str = "") -> str:

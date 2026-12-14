@@ -224,6 +224,7 @@ class Product(Base):
     value_to_creators: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     image_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     source: Mapped[str] = mapped_column(String(16), nullable=False, default="manual", server_default="manual")
+    sold_via: Mapped[Optional[list]] = mapped_column(JSON_TYPE, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -672,6 +673,9 @@ class PilotSurvey(Base):
     cohort_slug: Mapped[str] = mapped_column(String(64), nullable=False)
     week: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
     feels_right: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    tiktok_shop_2027: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    pay_for_matches: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    stay_paid: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
     comment: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 

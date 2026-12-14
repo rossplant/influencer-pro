@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.28.0
+
+TikTok Shop is not open in Australia, so public copy leads with hand-picked matches and the supplier's own store. Stripe stays sandbox only. This does not merge.
+
+- The supplier line on the page is "Find, agree and manage every collab in one place. No cut of your sales." The approved line said "track"; commission tracking is not live, so the display says "manage". Ross should confirm that word.
+- TikTok Shop is not offered as a way to pay a collab in Australia. The stored value stays in the database. Settlement copy still says Coming soon.
+- Supplier and Creatr pages and both invite emails add a support line. Headlines and straplines are unchanged.
+- A draft FAQ about TikTok Shop affiliate programs is off unless FAQ_SHOP_ENTRY is on, and only on staging. It is labelled DRAFT.
+- A product can be tagged sold via own site, Shopify Collabs, or Amazon.com.au.
+- The pilot check-in asks three yes / no / unsure questions and the admin survey CSV includes the answers.
+- Influencr Creatrs sort above Contributr after match score, and their sample requests sort first in the supplier inbox.
+
 ## 0.27.4
 
 Each UAT email keeps its own set, and a reset rebuilds that set. Stripe stays sandbox only. This does not merge.

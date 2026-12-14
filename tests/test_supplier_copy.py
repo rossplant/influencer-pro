@@ -17,7 +17,7 @@ def test_supplier_strings_do_not_offer_a_tier_to_climb():
     for banned in supplier_copy.BANNED:
         assert banned.lower() not in blob
     assert "Suppliers are not listed by tier." in supplier_copy.LEADERBOARD_HELP
-    assert supplier_copy.HOW_STEP == "Track sales and pay Creatrs."
+    assert supplier_copy.HOW_STEP == "Manage collabs and pay Creatrs."
     assert "40+" in supplier_copy.MARKETING_TILE
     assert "A$0.99" not in blob
     page = client.get("/pilot-sellers").text

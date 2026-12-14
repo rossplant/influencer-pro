@@ -430,6 +430,7 @@ def test_unconfirmed_after_window_and_no_late_dispute(env, monkeypatch):
 
 def test_dispute_blocks_withdraw_clears(env, monkeypatch):
     st_id, _ = _statement_for(env, monkeypatch)
+    _set_overdue(st_id, days_ago=-30)
     creator = _creator_headers(env["creator"])
     assert client.post(f"/creator/api/commission/statements/{st_id}/dispute", json={"reason": "Not received"}, headers=creator).status_code == 422
     disputed = client.post(f"/creator/api/commission/statements/{st_id}/dispute", json={"reason": "Not received yet", "amount": "10"}, headers=creator)
@@ -624,6 +625,7 @@ def _correction(env, st_id, **extra):
 
 def test_correction_only_for_late_or_missed_entries_and_validated(env, monkeypatch):
     st_id, _ = _statement_for(env, monkeypatch)
+    _set_overdue(st_id, days_ago=-30)
     assert _correction(env, st_id).status_code == 409  # not late or missed yet
     _set_overdue(st_id, days_ago=10)
     assert _correction(env, st_id, reason="short").status_code == 422
