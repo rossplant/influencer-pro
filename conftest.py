@@ -36,6 +36,7 @@ def _isolated(monkeypatch):
     monkeypatch.delenv("RATE_LIMIT_REQUESTS", raising=False)
     monkeypatch.delenv("RATE_LIMIT_WINDOW_SECONDS", raising=False)
     monkeypatch.delenv("MAX_BODY_BYTES", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("HIBP_CHECK", "off")
     import account_security
 
