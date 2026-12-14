@@ -19,7 +19,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;background:color-mix(in srgb,#fff 88%,transparent);position:sticky;top:0;z-index:8;border-bottom:1px solid var(--line)}
 .logo{display:inline-flex;align-items:center;gap:8px;font:800 18px var(--fd);letter-spacing:-.03em;color:var(--ink);text-decoration:none;min-height:44px}
 .logo i{font-style:normal;font-weight:500}
-.nav-toggle{margin-left:auto;min-height:44px;min-width:44px;border:1px solid var(--line);background:#fff;border-radius:999px;padding:8px 14px;font-weight:700}
+.nav-toggle{margin-left:auto;min-height:44px;min-width:44px;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:8px 14px;font-weight:700}
 .site-nav{display:none;width:100%;flex-direction:column;gap:4px}
 .site-nav.open{display:flex}
 .site-nav a,.pills a{display:flex;align-items:center;min-height:44px;padding:8px 12px;border-radius:12px;text-decoration:none;color:var(--ink);font-weight:600}

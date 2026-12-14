@@ -303,9 +303,14 @@ def guard_request(request: Request) -> None:
     provided = request.headers.get("x-api-key", "")
     key_ok = bool(keys) and bool(provided) and _key_matches(provided, keys)
     session_email = auth.session_email(request)
-    if key_ok or session_email:
-        identity = f"session:{session_email}" if session_email else f"key:{provided}"
-        enforce_rate_limit(identity)
+    if key_ok:
+        enforce_rate_limit(f"key:{provided}")
+        return
+    if session_email:
+        import account_security
+
+        account_security.reject_unenrolled_admin(request)
+        enforce_rate_limit(f"session:{session_email}")
         return
     enforce_rate_limit(f"ip:{client_ip(request)}")
     if keys or auth.locked_environment():
@@ -362,6 +367,9 @@ def require_login_operator(request: Request) -> str:
     if not email:
         enforce_rate_limit(f"ip:{client_ip(request)}")
         raise HTTPException(status_code=401, detail="Admin session required")
+    import account_security
+
+    account_security.reject_unenrolled_admin(request)
     enforce_rate_limit(f"session:{email}")
     return email
 
@@ -671,6 +679,13 @@ class AuthenticatorRequiredMiddleware:
             await self.app(scope, receive, send)
             return
         target = account_security.setup_redirect(Request(scope), path)
+        if target == "json":
+            response = JSONResponse(
+                {"detail": "Turn on an authenticator app before continuing."},
+                status_code=403,
+            )
+            await response(scope, receive, send)
+            return
         if target:
             response = RedirectResponse(target, status_code=303)
             await response(scope, receive, send)
@@ -1003,6 +1018,7 @@ def admin_security_page(admin: str = Depends(require_admin)):
         <p>Status: {state}</p>
         <form method="post" action="/admin/security/start">
           <input type="hidden" name="csrf_token" value="{token}">
+          <label>Current code, if an authenticator is already on <input name="code" inputmode="numeric" autocomplete="one-time-code"></label>
           <button type="submit">Set up authenticator</button>
         </form>
         """,
@@ -1016,7 +1032,19 @@ async def admin_security_start(request: Request, admin: str = Depends(require_ad
     form = await request.form()
     if not auth.form_token_ok(str(form.get("csrf_token") or ""), "admin-security"):
         raise HTTPException(status_code=403, detail="CSRF check failed")
-    started = account_security.start_factor("admin", admin)
+    try:
+        started = account_security.begin_enrolment("admin", admin, str(form.get("code") or ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if started.get("changed"):
+        import emailer
+
+        emailer.send(
+            "authenticator_changed",
+            admin,
+            detail="Your authenticator app was reset. Finish setup to turn it on again.",
+            url=f"{billing_config.public_base_url(request)}/admin/security",
+        )
     token = html.escape(auth.issue_form_token("admin-security-confirm"))
     return _admin_reset_page(
         "Authenticator app",
@@ -1045,7 +1073,39 @@ async def admin_security_confirm(request: Request, admin: str = Depends(require_
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     listed = "".join(f"<li>{html.escape(code)}</li>" for code in codes)
+    import emailer
+
+    emailer.send(
+        "authenticator_changed",
+        admin,
+        detail="Your authenticator app is now on.",
+        url=f"{billing_config.public_base_url(request)}/admin/security",
+    )
     return _admin_reset_page("Recovery codes", f"<h1>Recovery codes</h1><p>Save these. Each works once.</p><ul>{listed}</ul>")
+
+
+@app.get("/admin/audit")
+def admin_audit_page(_: str = Depends(require_admin)):
+    import account_security
+
+    rows = []
+    for row in account_security.list_admin_audit():
+        when = row.get("created_at")
+        rows.append(
+            "<tr>"
+            f"<td>{html.escape(str(row.get('admin_email') or ''))}</td>"
+            f"<td>{html.escape(str(row.get('action') or ''))}</td>"
+            f"<td>{html.escape(str(row.get('target') or ''))}</td>"
+            f"<td>{html.escape(str(when or ''))}</td>"
+            "</tr>"
+        )
+    empty = "<tr><td colspan='4'>No audit rows yet.</td></tr>"
+    body = (
+        "<h1>Audit log</h1><table><thead><tr><th>Admin</th><th>Action</th><th>Target</th><th>Time</th></tr></thead><tbody>"
+        + ("".join(rows) or empty)
+        + "</tbody></table>"
+    )
+    return _admin_reset_page("Audit log", body)
 
 
 @app.get("/admin/api/quality/queue")
@@ -2026,6 +2086,7 @@ def security_page(request: Request):
     <p>Status: {state}</p>
     <form method="post" action="/{role}/security/start">
       <input type="hidden" name="csrf_token" value="{token}">
+      <label>Current code, if an authenticator is already on <input name="code" inputmode="numeric" autocomplete="one-time-code"></label>
       <button type="submit">Set up authenticator</button>
     </form>
     """
@@ -2042,7 +2103,19 @@ async def security_start(request: Request):
     portal.check_session_csrf(session, str(form.get("csrf_token") or ""))
     import account_security
 
-    started = account_security.start_factor(role, session["email"])
+    try:
+        started = account_security.begin_enrolment(role, session["email"], str(form.get("code") or ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if started.get("changed"):
+        import emailer
+
+        emailer.send(
+            "authenticator_changed",
+            session["email"],
+            detail="Your authenticator app was reset. Finish setup to turn it on again.",
+            url=f"{billing_config.public_base_url(request)}/{role}/security",
+        )
     token = html.escape(session["csrf"])
     body = f"""
     <h1>Authenticator app</h1>
@@ -2071,6 +2144,14 @@ async def security_confirm(request: Request):
         codes = account_security.confirm_factor(role, session["email"], str(form.get("code") or ""))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    import emailer
+
+    emailer.send(
+        "authenticator_changed",
+        session["email"],
+        detail="Your authenticator app is now on.",
+        url=f"{billing_config.public_base_url(request)}/{role}/security",
+    )
     listed = "".join(f"<li>{html.escape(code)}</li>" for code in codes)
     body = f"<h1>Recovery codes</h1><p>Save these. Each works once.</p><ul>{listed}</ul>"
     renderer = portal.render_seller if role == "seller" else portal.render_creator
@@ -2640,7 +2721,10 @@ def match(body: MatchIn, _: None = Depends(guard_request)):
 
 
 @app.post("/onboard-influencer")
-def onboard_influencer(influencer: InfluencerIn, _: None = Depends(rate_limit_public)):
+def onboard_influencer(influencer: InfluencerIn, request: Request, _: None = Depends(rate_limit_public)):
+    import account_security
+
+    account_security.reject_unenrolled_admin(request)
     if influencer.email or influencer.password:
         problem = auth.password_problem(influencer.password, influencer.email or "")
         if not influencer.email or not influencer.password or problem:

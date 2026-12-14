@@ -132,6 +132,7 @@ def register(app) -> None:
             terms_accepted=str(form.get("terms_accepted") or "") == "yes",
             pilot_terms_accepted=str(form.get("pilot_terms_accepted") or "") == "yes",
             email_consent=str(form.get("email_consent") or "") == "yes",
+            authority_confirmed=str(form.get("authority_confirmed") or "") == "yes",
             ip=request.client.host if request.client else None,
             user_agent=request.headers.get("user-agent"),
         )

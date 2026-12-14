@@ -10,6 +10,7 @@ import attribution
 import auth
 import billing_config
 import db
+import emailer
 import main
 import samples
 
@@ -184,6 +185,10 @@ def test_admin_view_as_is_audited(monkeypatch):
     )
     assert viewed.status_code == 303
     assert any(row["action"] == "view_as" and shop["id"] in row["target"] for row in db.memory_admin_audit)
+    audit = client.get("/admin/audit", headers=headers)
+    assert audit.status_code == 200
+    assert shop["id"] in audit.text
+    assert "view_as" in audit.text
 
 
 def _enforce_setup(monkeypatch):
@@ -223,10 +228,16 @@ def test_authenticator_setup_is_required_before_any_other_supplier_or_admin_page
         gate.cookies.clear()
     _enforce_setup(monkeypatch)
     for email, cookie in sellers.items():
-        for path in ("/seller/products", "/seller/samples", "/dashboard/catalogue/listing-studio", "/seller/api/collabs"):
+        for path in ("/seller/products", "/seller/samples", "/dashboard/catalogue/listing-studio"):
             blocked = gate.get(path, headers=cookie, follow_redirects=False)
             assert blocked.status_code == 303, email
             assert blocked.headers["location"] == "/seller/security"
+        api = gate.get("/seller/api/collabs", headers=cookie, follow_redirects=False)
+        assert api.status_code == 403
+        assert api.json()["detail"] == "Turn on an authenticator app before continuing."
+        survey = gate.get("/pilot/survey", headers=cookie, follow_redirects=False)
+        assert survey.status_code == 303
+        assert survey.headers["location"] == "/seller/security"
         setup = gate.get("/seller/security", headers=cookie, follow_redirects=False)
         assert setup.status_code == 200
         assert "Authenticator app" in setup.text
@@ -254,6 +265,117 @@ def test_authenticator_setup_is_required_before_any_other_supplier_or_admin_page
     signed_out_admin = gate.post("/admin/logout", headers=admin_cookie, follow_redirects=False)
     assert signed_out_admin.status_code == 200
     assert signed_out_admin.headers.get("location") != "/admin/security"
+
+
+def test_admin_session_is_blocked_on_operator_routes_until_enrolment(monkeypatch):
+    monkeypatch.setenv("SESSION_SECRET", "test-session-secret")
+    monkeypatch.setenv("ADMIN_EMAIL", "admin@example.com")
+    monkeypatch.setenv("ADMIN_SETUP_TOKEN", "setup-token")
+    gate = TestClient(main.app)
+    gate.post("/admin/setup", json={"token": "setup-token", "password": "correct horse battery", "password_confirm": "correct horse battery"})
+    logged = gate.post("/admin/login", json={"email": "admin@example.com", "password": "correct horse battery"})
+    admin_cookie = {"Cookie": f"plantr_admin={logged.cookies.get('plantr_admin')}"}
+    shop = gate.post("/shops", json={"name": "Operator Shop"}, headers=admin_cookie).json()
+    _enforce_setup(monkeypatch)
+    blocked_shop = gate.get(f"/shops/{shop['id']}", headers=admin_cookie)
+    blocked_creator = gate.get("/creators/missing", headers=admin_cookie)
+    blocked_links = gate.get("/creator-product-links", headers=admin_cookie)
+    blocked_match = gate.post("/match", json={"product_id": "x"}, headers=admin_cookie)
+    blocked_enrich = gate.post("/enrich", json={"title": "Hat", "description_short": "Warm", "description_long": "A warm hat.", "category": "home", "images": ["a", "b", "c"]}, headers=admin_cookie)
+    blocked_sync = gate.post("/sync-shopify", headers=admin_cookie)
+    blocked_join = gate.post(
+        "/onboard-influencer",
+        json={"handle": "@ada", "areas_of_interest": ["home"], "preferred_promotion_styles": ["educational"]},
+        headers=admin_cookie,
+    )
+    blocked_post = gate.post("/creator-product-links", json={"creator_id": "c", "product_id": "p"}, headers=admin_cookie)
+    for response in (blocked_shop, blocked_creator, blocked_links, blocked_match, blocked_enrich, blocked_sync, blocked_join, blocked_post):
+        assert response.status_code == 403
+        assert response.headers.get("location") != "/admin/security"
+    secret = account_security.start_factor("admin", "admin@example.com")
+    account_security.confirm_factor("admin", "admin@example.com", account_security.totp_code(_decode_secret(secret["secret"])))
+    assert gate.get(f"/shops/{shop['id']}", headers=admin_cookie).status_code == 200
+
+
+def test_reenrol_needs_a_current_code_and_emails_a_branded_alert(monkeypatch):
+    monkeypatch.setenv("SESSION_SECRET", "test-session-secret")
+    monkeypatch.setenv("ADMIN_EMAIL", "admin@example.com")
+    monkeypatch.setenv("ADMIN_SETUP_TOKEN", "setup-token")
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://preview.example")
+    gate = TestClient(main.app)
+    gate.post("/admin/setup", json={"token": "setup-token", "password": "correct horse battery", "password_confirm": "correct horse battery"})
+    logged = gate.post("/admin/login", json={"email": "admin@example.com", "password": "correct horse battery"})
+    admin_cookie = {"Cookie": f"plantr_admin={logged.cookies.get('plantr_admin')}"}
+    shop = gate.post("/shops", json={"name": "Alert Shop"}, headers=admin_cookie).json()
+    token = auth.issue_form_token("admin")
+    gate.post(
+        f"/admin/api/shops/{shop['id']}/login",
+        json={"csrf_token": token, "email": "again@example.com", "password": "correct horse battery", "password_confirm": "correct horse battery"},
+        headers=admin_cookie,
+    )
+    page = gate.get("/seller")
+    csrf = page.text.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
+    signed = gate.post(
+        "/seller/login",
+        data={"email": "again@example.com", "password": "correct horse battery", "csrf_token": csrf},
+        follow_redirects=False,
+    )
+    cookie = {"Cookie": signed.headers["set-cookie"].split(";", 1)[0]}
+    gate.cookies.clear()
+    _enforce_setup(monkeypatch)
+    security = gate.get("/seller/security", headers=cookie)
+    csrf = security.text.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
+    started = gate.post("/seller/security/start", data={"csrf_token": csrf}, headers=cookie)
+    assert started.status_code == 200
+    shown = started.text.split('id="totp-secret">', 1)[1].split("<", 1)[0]
+    code = account_security.totp_code(_decode_secret(shown))
+    csrf = started.text.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
+    confirmed = gate.post("/seller/security/confirm", data={"csrf_token": csrf, "code": code}, headers=cookie)
+    assert confirmed.status_code == 200
+    assert account_security.factor_enabled("seller", "again@example.com")
+    security = gate.get("/seller/security", headers=cookie)
+    csrf = security.text.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
+    refused = gate.post("/seller/security/start", data={"csrf_token": csrf}, headers=cookie)
+    assert refused.status_code == 403
+    assert account_security.factor_enabled("seller", "again@example.com")
+    security = gate.get("/seller/security", headers=cookie)
+    csrf = security.text.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
+    code = account_security.totp_code(_decode_secret(shown))
+    reset = gate.post("/seller/security/start", data={"csrf_token": csrf, "code": code}, headers=cookie)
+    assert reset.status_code == 200
+    sent = [row for row in db.memory_emails if row["template_key"] == "authenticator_changed"]
+    assert sent
+    html_mail = emailer.html_for("password_reset", "Reset your password by opening https://preview.example/seller/reset/token.", {"url": "https://preview.example/seller/reset/token"})
+    assert "#C2127F" in html_mail
+    assert "https://preview.example/seller/reset/token" in html_mail
+    device = emailer.html_for("new_device", "Your Plantr Collab account was used on a new device.", {"when": "now"})
+    assert "#C2127F" in device and "https://preview.example/" in device
+
+
+def test_supplier_join_requires_the_team_tick_and_stores_the_time(monkeypatch):
+    monkeypatch.setenv("SESSION_SECRET", "test-session-secret")
+    import pilots
+
+    pilots.ensure_cohorts()
+    invite = pilots._new_invite(db.memory_cohorts["seller_pilot"], "team-tick@example.com")
+    page = client.get(f"/join/{invite.code}").text
+    token = page.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
+    base = {
+        "csrf_token": token,
+        "name": "Jo",
+        "email": "team-tick@example.com",
+        "password": "a-long-password-1",
+        "age_confirmed": "yes",
+        "terms_accepted": "yes",
+        "pilot_terms_accepted": "yes",
+    }
+    missing = client.post(f"/join/{invite.code}", data=base, follow_redirects=False)
+    assert missing.status_code == 422
+    token = client.get(f"/join/{invite.code}").text.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
+    joined = client.post(f"/join/{invite.code}", data={**base, "csrf_token": token, "authority_confirmed": "yes"}, follow_redirects=False)
+    assert joined.status_code == 303
+    shop = next(row for row in db.memory_shops.values() if getattr(row, "name", None) == "Jo")
+    assert shop.authority_confirmed_at is not None
 
 
 def _admin():

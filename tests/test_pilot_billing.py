@@ -455,7 +455,7 @@ def test_join_needs_the_terms_boxes_and_stores_an_acceptance_record(monkeypatch)
     token = client.get(f"/join/{invite.code}").text.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
     joined = client.post(
         f"/join/{invite.code}",
-        data={**base, "csrf_token": token, "terms_accepted": "yes", "pilot_terms_accepted": "yes", "email_consent": "yes"},
+        data={**base, "csrf_token": token, "terms_accepted": "yes", "pilot_terms_accepted": "yes", "email_consent": "yes", "authority_confirmed": "yes"},
         follow_redirects=False,
     )
     assert joined.status_code == 303

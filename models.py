@@ -118,6 +118,7 @@ class Shop(Base):
     store_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     age_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sql_false())
     age_confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    authority_confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     products_enriched: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     matches_run: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     briefs_generated: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")

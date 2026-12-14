@@ -19,7 +19,8 @@ def test_tiktok_shop_is_not_offered_to_suppliers(monkeypatch):
     logged = _login()
     assert logged.status_code == 200
     page = client.get("/pilot-sellers")
-    assert "TikTok Shop and Shopify Collabs settlement: Coming soon." in page.text
+    assert "You set the commission and pay it only on confirmed sales, settled directly." in page.text
+    assert "TikTok Shop and Shopify Collabs settlement" not in page.text
     assert "Find, agree and manage every collab in one place. No cut of your sales." in page.text
     assert "Find, agree and track every collab" not in page.text
     try:

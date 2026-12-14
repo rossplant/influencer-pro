@@ -123,20 +123,57 @@ def authenticator_exempt(path: str) -> bool:
 
 
 def setup_redirect(request, path: str) -> Optional[str]:
-    """Send a signed-in supplier or admin to authenticator setup before any other page."""
+    """A redirect path for a page, or the marker 'json' for an API that must answer 403."""
     import auth
     import portal
 
     seller = portal.seller_context(request)
-    supplier_path = path.startswith("/seller") or path.startswith("/dashboard")
+    supplier_path = path.startswith("/seller") or path.startswith("/dashboard") or path.startswith("/pilot/survey")
     if seller and not seller.get("impersonator") and supplier_path:
         if setup_required("seller", str(seller.get("email") or "")):
+            if "/api/" in path:
+                return "json"
             return "/seller/security"
     if path.startswith("/admin"):
         email = auth.session_email(request)
         if email and setup_required("admin", email):
             return "/admin/security"
     return None
+
+
+def reject_unenrolled_admin(request) -> None:
+    """Block an admin session that has not finished authenticator setup. API keys are unchanged."""
+    import auth
+    from fastapi import HTTPException
+
+    email = auth.session_email(request)
+    if email and setup_required("admin", email):
+        raise HTTPException(status_code=403, detail="Turn on an authenticator app before using admin tools.")
+
+
+def begin_enrolment(role: str, email: str, code: str = "") -> dict:
+    """Start setup. Replacing an authenticator that is already on needs a current code."""
+    changed = factor_enabled(role, email)
+    if changed and not code_ok(role, email, code):
+        raise ValueError("Enter the code from your authenticator app")
+    started = start_factor(role, email)
+    started["changed"] = changed
+    return started
+
+
+def list_admin_audit() -> list:
+    if db.configured():
+        from sqlalchemy import select
+
+        from models import AdminAudit
+
+        with db.session_scope() as session:
+            rows = session.scalars(select(AdminAudit).order_by(AdminAudit.created_at.desc())).all()
+            return [
+                {"admin_email": row.admin_email, "action": row.action, "target": row.target, "created_at": row.created_at}
+                for row in rows
+            ]
+    return list(reversed(getattr(db, "memory_admin_audit", [])))
 
 
 def _find(role: str, email: str) -> Optional[dict]:
