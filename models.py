@@ -116,6 +116,8 @@ class Shop(Base):
     business_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     abn: Mapped[Optional[str]] = mapped_column(String(11), nullable=True)
     store_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    age_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sql_false())
+    age_confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     products_enriched: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     matches_run: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     briefs_generated: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
@@ -182,6 +184,7 @@ class Creator(Base):
     subscription_status: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     billing_interval: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
     age_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sql_false())
+    age_confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     founding_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     attribution_first: Mapped[Optional[dict]] = mapped_column(JSON_TYPE, nullable=True)
     attribution_last: Mapped[Optional[dict]] = mapped_column(JSON_TYPE, nullable=True)
@@ -526,6 +529,10 @@ class PortalAccount(Base):
     creator_id: Mapped[Optional[str]] = mapped_column(ForeignKey("creators.id"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    session_epoch: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    reset_token_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    reset_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_user_agent: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
 
 
 class StripeEvent(Base):
@@ -620,6 +627,7 @@ class PilotApplication(Base):
     founding_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     attribution: Mapped[Optional[dict]] = mapped_column(JSON_TYPE, nullable=True)
     age_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sql_false())
+    age_confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     marketing_consent: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sql_false())
     email_marketing_consent: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sql_false())
     business_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
@@ -1136,4 +1144,63 @@ class InviteOptOut(Base):
     __tablename__ = "invite_opt_outs"
 
     email: Mapped[str] = mapped_column(String(255), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False, default=utcnow)
+
+
+class LoginThrottle(Base):
+    """Per-account sign-in failures. Stored in the database, not only in memory."""
+
+    __tablename__ = "login_throttles"
+
+    account_key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SecondFactor(Base):
+    """Authenticator-app TOTP. The secret is encrypted. Recovery codes are stored as hashes."""
+
+    __tablename__ = "second_factors"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    secret_enc: Mapped[str] = mapped_column(Text, nullable=False)
+    recovery_hashes: Mapped[list] = mapped_column(JSON_TYPE, nullable=False, default=list)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sql_false())
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False, default=utcnow)
+
+
+class TeamInvite(Base):
+    """A supplier team invite. Persisted, not held only in process memory."""
+
+    __tablename__ = "team_invites"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    shop_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    email: Mapped[str] = mapped_column(String(255), nullable=False)
+    age_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sql_false())
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False, default=utcnow)
+
+
+class AddressView(Base):
+    """Who looked at a sample address, and when."""
+
+    __tablename__ = "address_views"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    sample_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    viewer: Mapped[str] = mapped_column(String(255), nullable=False)
+    viewed_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False, default=utcnow)
+
+
+class AdminAudit(Base):
+    """Admin actions such as view-as. Stores the admin, the target, and the time."""
+
+    __tablename__ = "admin_audit"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    admin_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    target: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False, default=utcnow)

@@ -150,7 +150,7 @@ PILOT_COHORTS = {
     "seller_pilot": {
         "name": "Seller pilot",
         "role": "seller",
-        "seat_cap": 10,
+        "seat_cap": 30,
         "pilot_tier": "growth",
         "free_tier": "starter",
         "post_coupon": "pilotgrowth_growth_50_3mo",

@@ -34,7 +34,7 @@ import stripe_billing
 import taxonomy
 from models import Brief, Creator, PortalAccount, Product, Shop, Shortlist, ShortlistItem, utcnow
 
-MIN_PASSWORD = 12
+MIN_PASSWORD = 15
 _login_buckets: dict[str, deque] = defaultdict(deque)
 _login_lock = Lock()
 
@@ -65,8 +65,9 @@ def create_login(
         raise HTTPException(status_code=422, detail="email is required")
     if confirm and not auth.passwords_match(password or "", password_confirm or ""):
         raise HTTPException(status_code=422, detail="Password confirmation does not match")
-    if len(password or "") < MIN_PASSWORD:
-        raise HTTPException(status_code=422, detail="Password must be at least 12 characters")
+    problem = auth.password_problem(password or "", cleaned)
+    if problem:
+        raise HTTPException(status_code=422, detail=problem)
     if role == "seller" and not _shop_exists(shop_id):
         raise HTTPException(status_code=404, detail="Shop not found")
     if role == "creator" and not _creator_exists(creator_id):
@@ -88,17 +89,30 @@ def create_login(
     return {"ok": True, "email": account.email, "role": role, "updated": False}
 
 
-def authenticate(role: str, email: str, password: str, ip: str) -> Optional[object]:
+def authenticate(role: str, email: str, password: str, ip: str, *, code: str = "", user_agent: str = "") -> Optional[object]:
+    account_key = f"{role}:{(email or '').strip().lower()}"
+    if auth.account_locked(account_key):
+        raise HTTPException(status_code=429, detail="Too many login attempts", headers={"Retry-After": "60"})
     if not _login_allowed(ip, role):
         raise HTTPException(status_code=429, detail="Too many login attempts", headers={"Retry-After": "900"})
     account = _find_login(role, (email or "").strip().lower())
     stored = account.password_hash if account is not None and account.role == role else "invalid"
     password_ok = auth.verify_password(password or "", stored)
     if account is None or account.role != role or not password_ok:
+        auth.note_failure(account_key)
         return None
     if not auth.emails_match(email or "", account.email):
+        auth.note_failure(account_key)
         return None
-    _touch_login(account)
+    import account_security
+
+    if account_security.factor_enabled(role, account.email) and not account_security.code_ok(role, account.email, code):
+        raise HTTPException(status_code=401, detail="Enter the code from your authenticator app")
+    auth.clear_failures(account_key)
+    if auth.needs_rehash(stored):
+        account.password_hash = auth.hash_password(password)
+        _save_existing(account)
+    _touch_login(account, user_agent)
     return account
 
 
@@ -139,7 +153,8 @@ def check_session_csrf(session: dict, token: str) -> None:
 
 
 def set_role_cookie(response, role: str, email: str, subject_id: str, impersonator: Optional[str] = None):
-    token, _csrf = auth.issue_role_session(role, email, subject_id, impersonator)
+    epoch = _epoch_for(role, email)
+    token, _csrf = auth.issue_role_session(role, email, subject_id, impersonator, epoch=epoch)
     # Re-read csrf from the token so the page can embed the same value.
     payload = auth._read_signed(token)
     response.set_cookie(
@@ -482,6 +497,8 @@ def creator_links(creator_id: str) -> list[dict]:
 
 def login_message(detail: str) -> str:
     text = (detail or "").lower()
+    if "authenticator" in text:
+        return "Enter the code from your authenticator app."
     if "too many" in text:
         return "Too many sign-in attempts. Try again in 15 minutes."
     return "That email or password is not right. Try again."
@@ -505,8 +522,11 @@ def login_page(role: str, error: str = "", *, status: int = 200) -> HTMLResponse
         <input id="password" name="password" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required>
         <button class="secondary" type="button" data-show-password="password">Show password</button>
       </div>
+      <label for="code">Authenticator code (if you use one)</label>
+      <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none">
       <button type="submit">Sign in</button>
     </form>
+    <p><a href="{action.replace('/login', '/forgot')}">Forgot password</a></p>
     """
     return HTMLResponse(_layout(title, body, None, None), status_code=status)
 
@@ -588,12 +608,11 @@ def _profile_form(shop: dict, csrf: str, error: str) -> str:
       <button type="submit">Save profile</button>
     </form>
     <h2>Invite someone to this supplier</h2>
-    <p>All users must be 18 or over. A teammate needs a date of birth and an 18 or over confirmation.</p>
+    <p>All users must be 18 or over.</p>
     <form method="post" action="/seller/team">
       <input type="hidden" name="csrf_token" value="{csrf}">
       <label>Email <input name="email" type="email" required></label>
-      <label>Date of birth <input name="date_of_birth" type="date" required autocomplete="bday"></label>
-      <label class="check"><input name="age_confirmed" type="checkbox" value="yes" required> They confirm they are 18 or over. All users must be 18 or over.</label>
+      <label class="check"><input name="age_confirmed" type="checkbox" value="yes" required> I confirm this person is 18 or over</label>
       <button type="submit">Invite teammate</button>
     </form>
     """
@@ -647,9 +666,10 @@ def _listing_studio_page(shop: dict, csrf: str, data: dict) -> str:
                 """
             download = ""
             if scene.get("approved"):
-                download = f"<p><a href='/dashboard/catalogue/listing-studio/scenes/{html.escape(scene['id'])}?product={html.escape(selected)}'>Download</a></p>"
+                download = f"<p>AI-generated</p><p><a href='/dashboard/catalogue/listing-studio/scenes/{html.escape(scene['id'])}?product={html.escape(selected)}'>Download</a></p>"
             scenes.append(
                 f"<article><h2>{html.escape(str(scene.get('type')))}</h2>"
+                f"<p>AI-generated</p>"
                 f"<p>Product check: {html.escape(str(check))}</p><ul>{reasons}</ul>{download}{review}</article>"
             )
         detail = f"""
@@ -922,6 +942,8 @@ def save_imported_products(shop_id: str, rows: list[dict], *, as_draft: bool) ->
 
 
 def _seller_body(page: str, shop: dict, csrf: str, *, base_url: str = "", **data) -> str:
+    if page == "security":
+        return str(data.get("security_html") or "<h1>Authenticator app</h1>")
     if page == "statements":
         return _statements_page(data.get("statements") or [], data.get("detail"), role="seller")
     if page == "home":
@@ -955,7 +977,7 @@ def _seller_body(page: str, shop: dict, csrf: str, *, base_url: str = "", **data
         cards = []
         for row in data.get("samples") or []:
             status = sample_flow.effective_status(row)
-            address = sample_flow.address_for(row, viewer="supplier")
+            address = sample_flow.address_for(row, viewer="supplier", who=str(shop.get("id") or "supplier"))
             address_html = f"<p>Ship to: {html.escape(address)}</p>" if address else "<p>The address stays hidden until you approve.</p>"
             actions = ""
             if status == "requested":
@@ -1106,6 +1128,8 @@ def _seller_body(page: str, shop: dict, csrf: str, *, base_url: str = "", **data
 
 
 def _creator_body(page: str, profile: dict, csrf: str, *, base_url: str = "", **data) -> str:
+    if page == "security":
+        return str(data.get("security_html") or "<h1>Authenticator app</h1>")
     if page == "statements":
         return _statements_page(data.get("statements") or [], data.get("detail"), role="creator")
     if page == "kit":
@@ -1223,7 +1247,7 @@ def _creator_body(page: str, profile: dict, csrf: str, *, base_url: str = "", **
             approved_scenes = listing_studio.approved_for_creatr(str(offer.get("product_id") or ""))["scenes"]
             if approved_scenes:
                 links = "".join(
-                    f"<li><a href='/dashboard/catalogue/listing-studio/scenes/{html.escape(scene['id'])}?product={html.escape(str(offer.get('product_id') or ''))}'>Download {html.escape(str(scene.get('type')))}</a></li>"
+                    f"<li>AI-generated <a href='/dashboard/catalogue/listing-studio/scenes/{html.escape(scene['id'])}?product={html.escape(str(offer.get('product_id') or ''))}'>Download {html.escape(str(scene.get('type')))}</a></li>"
                     for scene in approved_scenes
                 )
                 tips += f"<section><h3>Approved scenes</h3><ul>{links}</ul><p>check before you post</p></section>"
@@ -1249,6 +1273,7 @@ def _creator_body(page: str, profile: dict, csrf: str, *, base_url: str = "", **
           <input type="hidden" name="csrf_token" value="{csrf}">
           <input type="hidden" name="product_id" value="{html.escape(str(product.get('id') or ''))}">
           <label>How you plan to feature it <textarea name="note" required></textarea></label>
+          <p>We use this address only to send the sample. It is cleared if the request is declined or cancelled, or 30 days after you request it if it is never delivered.</p>
           <label>Address line <input name="address_line" autocomplete="address-line1" required></label>
           <label>Suburb <input name="suburb" autocomplete="address-level2"></label>
           <label>State <input name="region" autocomplete="address-level1"></label>
@@ -1273,7 +1298,7 @@ def _creator_body(page: str, profile: dict, csrf: str, *, base_url: str = "", **
         kit = data.get("kit") or {}
         hooks = "".join(f"<li>{html.escape(item.get('hook') or '')} {html.escape(item.get('caption') or '')}</li>" for item in kit.get("angles") or [])
         scenes = "".join(
-            f"<li><a href='/dashboard/catalogue/listing-studio/scenes/{html.escape(scene['id'])}?product={html.escape(str(row.get('product_id') or ''))}'>Download {html.escape(str(scene.get('type')))}</a></li>"
+            f"<li>AI-generated <a href='/dashboard/catalogue/listing-studio/scenes/{html.escape(scene['id'])}?product={html.escape(str(row.get('product_id') or ''))}'>Download {html.escape(str(scene.get('type')))}</a></li>"
             for scene in kit.get("scenes") or []
         )
         code = html.escape(str(data.get("code") or ""))
@@ -1766,7 +1791,19 @@ def _account_namespace(row):
         password_hash=row.password_hash,
         shop_id=row.shop_id,
         creator_id=row.creator_id,
+        session_epoch=int(getattr(row, "session_epoch", 0) or 0),
+        reset_token_hash=getattr(row, "reset_token_hash", None),
+        reset_expires_at=getattr(row, "reset_expires_at", None),
+        last_user_agent=getattr(row, "last_user_agent", None),
     )
+
+
+def _accounts_for_role(role: str):
+    if db.configured():
+        with db.session_scope() as session:
+            rows = session.scalars(select(PortalAccount).where(PortalAccount.role == role))
+            return [_account_namespace(row) for row in rows]
+    return [row for row in db.memory_portal_accounts if row.role == role]
 
 
 def _find_login(role: str, email: str):
@@ -1832,20 +1869,53 @@ def _insert(role: str, email: str, password_hash: str, shop_id: Optional[str], c
         creator_id=creator_id if role == "creator" else None,
         created_at=now,
         last_login_at=None,
+        session_epoch=0,
+        reset_token_hash=None,
+        reset_expires_at=None,
+        last_user_agent=None,
     )
     db.memory_portal_accounts.append(row)
     return row
 
 
-def _touch_login(account) -> None:
+def _touch_login(account, user_agent: str = "") -> None:
     now = utcnow()
+    previous = (getattr(account, "last_user_agent", None) or "")
+    agent = (user_agent or "")[:255]
+    if previous and agent and previous != agent:
+        import emailer
+
+        emailer.send("new_device", account.email, when=now.isoformat())
     if db.configured():
         with db.session_scope() as session:
             row = session.get(PortalAccount, account.id)
             if row is not None:
                 row.last_login_at = now
+                if agent:
+                    row.last_user_agent = agent
         return
     account.last_login_at = now
+    if agent:
+        account.last_user_agent = agent
+
+
+def _epoch_for(role: str, email: str) -> int:
+    account = _find_login(role, email)
+    if account is None:
+        return 0
+    return int(getattr(account, "session_epoch", 0) or 0)
+
+
+def _epoch_ok(payload: dict) -> bool:
+    if payload.get("impersonator"):
+        return True
+    account = _find_login(str(payload.get("role") or ""), str(payload.get("email") or ""))
+    if account is None:
+        return True
+    return int(payload.get("epoch") or 0) == int(getattr(account, "session_epoch", 0) or 0)
+
+
+auth.set_epoch_checker(_epoch_ok)
 
 
 def _login_allowed(ip: str, role: str) -> bool:
@@ -1883,7 +1953,7 @@ def content_kit_page(row: dict, *, base_url: str = "") -> str:
     code = html.escape(row.get("link_code") or "")
     caption = html.escape(f"#Ad {product.get('title') or 'This product'} — {link or code}")
     scenes = "".join(
-        f"<li>{html.escape(scene.get('type') or 'Scene')} <a href='{html.escape(scene.get('image') or '#')}'>Download</a></li>"
+        f"<li>AI-generated {html.escape(scene.get('type') or 'Scene')} <a href='{html.escape(scene.get('image') or '#')}'>Download</a></li>"
         for scene in row.get("scenes") or []
     ) or "<li>Approved scenes appear here.</li>"
     hooks = "".join(f"<li>{html.escape(angle.get('hook') or '')}</li>" for angle in row.get("angles") or []) or "<li>No hook yet.</li>"

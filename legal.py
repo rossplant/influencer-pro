@@ -40,8 +40,10 @@ SELLER_APPLY = (
     "Privacy Policy and agree that Plantr may use these details to assess my application. Applying does not create "
     "a contract or commit me to pay."
 )
-SELLER_AUTHORITY = "All users must be 18 or over. You must be 18 or over and authorised to apply for this business."
-CREATOR_AGE = "I confirm I am 18 or over. All users must be 18 or over."
+AGE_TICK = "I confirm I'm 18 or over"
+TEAM_TICK = "I confirm everyone I invite to this supplier account is 18 or over"
+CREATOR_AGE = "I confirm I'm 18 or over"
+SELLER_AUTHORITY = "I confirm everyone I invite to this supplier account is 18 or over"
 CREATOR_APPLY = (
     "I understand Creatr plans are paid (from A$15 a month ex GST), and that Foundrs are at no charge only until 20 January "
     "2027. I have read the Privacy Policy. I agree that Plantr may review my application and public social profile "
@@ -106,7 +108,8 @@ LEGAL_PAGES = {
     "creatr-foundr": ("Creatr and Foundr terms", CREATOR_PANEL + " " + CREATOR_JOIN_TERMS + " [CREATR AND FOUNDR TERMS PENDING LEGAL REVIEW]"),
     "fees": ("Fees and plans", SELLER_PANEL + " " + CREATOR_PANEL + " [FEE SCHEDULE PENDING LEGAL REVIEW]"),
     "integration-data": ("Integration data", "[INTEGRATION DATA TERMS PENDING LEGAL REVIEW]"),
-    "privacy": ("Privacy", ""),
+    "privacy": ("Privacy", "Questions about privacy: privacy@plantr-collab.com"),
+    "cookies": ("Cookie and Tracking Notice", "How Plantr Collab uses cookies. [COOKIE AND TRACKING NOTICE PENDING LEGAL REVIEW]"),
 }
 
 
@@ -137,12 +140,15 @@ def legal_page(slug: str, *, privileged: bool = False) -> str:
     import brand_ui
 
     title, body = LEGAL_PAGES[slug]
+    extra = ""
+    if slug == "privacy":
+        extra = '<p>Privacy contact: <a href="mailto:privacy@plantr-collab.com">privacy@plantr-collab.com</a></p>'
     if not privileged:
-        content = f"<h1>{html.escape(title)}</h1><p>{html.escape(DRAFT_NOTICE)}</p>"
+        content = f"<h1>{html.escape(title)}</h1><p>{html.escape(DRAFT_NOTICE)}</p>{extra}"
     else:
         content = (
             f"<p class='banner'>DRAFT — NEEDS LEGAL REVIEW (NOT BINDING)</p>"
-            f"<h1>{html.escape(title)}</h1><p>{html.escape(body)}</p>"
+            f"<h1>{html.escape(title)}</h1><p>{html.escape(body)}</p>{extra}"
         )
     return brand_ui.document(title, content)
 

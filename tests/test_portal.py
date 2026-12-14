@@ -5,7 +5,7 @@ from test_api import INFLUENCER, PRODUCT, client
 from tests.test_admin import _setup
 
 
-PASSWORD = "seller-password"
+PASSWORD = "correct horse battery"
 CREATOR_PASSWORD = "creator-password"
 
 

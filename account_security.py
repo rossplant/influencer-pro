@@ -1,0 +1,268 @@
+"""TOTP, team invites, address-view log, admin view-as audit, and portal password reset.
+
+Passkeys are not in this version.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import secrets
+import struct
+import time
+import uuid
+from datetime import timedelta
+from typing import Optional
+
+import db
+from models import utcnow
+
+
+def _factors() -> list:
+    if not hasattr(db, "memory_factors"):
+        db.memory_factors = []
+    return db.memory_factors
+
+
+def _fernet():
+    import auth
+    from cryptography.fernet import Fernet
+
+    key = base64.urlsafe_b64encode(hashlib.sha256(b"plantr-totp|" + auth._secret().encode("utf-8")).digest())
+    return Fernet(key)
+
+
+def _encrypt(secret: bytes) -> str:
+    return _fernet().encrypt(secret).decode("utf-8")
+
+
+def _decrypt(stored: str) -> bytes:
+    return _fernet().decrypt(stored.encode("utf-8"))
+
+
+def totp_code(secret: bytes, *, at: Optional[float] = None) -> str:
+    counter = int((time.time() if at is None else at) // 30)
+    digest = hmac.new(secret, struct.pack(">Q", counter), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    number = struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF
+    return str(number % 1_000_000).zfill(6)
+
+
+def totp_matches(secret: bytes, code: str, *, at: Optional[float] = None) -> bool:
+    moment = time.time() if at is None else at
+    given = (code or "").strip().replace(" ", "")
+    if len(given) < 6:
+        return False
+    for shift in (-30, 0, 30):
+        if hmac.compare_digest(totp_code(secret, at=moment + shift), given[:6]):
+            return True
+    return False
+
+
+def start_factor(role: str, email: str) -> dict:
+    """Create a pending authenticator secret. It is not enabled until confirm."""
+    secret = secrets.token_bytes(20)
+    row = _upsert(role, email.strip().lower(), _encrypt(secret), [], enabled=False)
+    return {"secret": base64.b32encode(secret).decode("utf-8").rstrip("="), "id": row["id"]}
+
+
+def confirm_factor(role: str, email: str, code: str) -> list[str]:
+    row = _find(role, email)
+    if row is None:
+        raise ValueError("Set up an authenticator app first")
+    if not totp_matches(_decrypt(row["secret_enc"]), code):
+        raise ValueError("That code is not right")
+    codes = [secrets.token_hex(4) for _ in range(8)]
+    hashes = [hashlib.sha256(item.encode("utf-8")).hexdigest() for item in codes]
+    _upsert(role, email.strip().lower(), row["secret_enc"], hashes, enabled=True)
+    return codes
+
+
+def factor_enabled(role: str, email: str) -> bool:
+    row = _find(role, email)
+    return bool(row and row.get("enabled"))
+
+
+def code_ok(role: str, email: str, code: str) -> bool:
+    row = _find(role, email)
+    if row is None or not row.get("enabled"):
+        return True
+    if totp_matches(_decrypt(row["secret_enc"]), code or ""):
+        return True
+    digest = hashlib.sha256((code or "").strip().encode("utf-8")).hexdigest()
+    hashes = list(row.get("recovery_hashes") or [])
+    if digest not in hashes:
+        return False
+    hashes.remove(digest)
+    _upsert(role, email, row["secret_enc"], hashes, enabled=True)
+    return True
+
+
+def enrolment_required(role: str) -> bool:
+    return role in {"seller", "admin"}
+
+
+def _find(role: str, email: str) -> Optional[dict]:
+    cleaned = (email or "").strip().lower()
+    if db.configured():
+        from sqlalchemy import select
+
+        from models import SecondFactor
+
+        with db.session_scope() as session:
+            row = session.scalar(select(SecondFactor).where(SecondFactor.role == role, SecondFactor.email == cleaned))
+            if row is None:
+                return None
+            return {
+                "id": row.id,
+                "secret_enc": row.secret_enc,
+                "recovery_hashes": list(row.recovery_hashes or []),
+                "enabled": row.enabled,
+            }
+    for row in _factors():
+        if row["role"] == role and row["email"] == cleaned:
+            return row
+    return None
+
+
+def _upsert(role: str, email: str, secret_enc: str, hashes: list, *, enabled: bool) -> dict:
+    cleaned = email.strip().lower()
+    if db.configured():
+        from sqlalchemy import select
+
+        from models import SecondFactor
+
+        with db.session_scope() as session:
+            row = session.scalar(select(SecondFactor).where(SecondFactor.role == role, SecondFactor.email == cleaned))
+            if row is None:
+                row = SecondFactor(
+                    id=str(uuid.uuid4()),
+                    role=role,
+                    email=cleaned,
+                    secret_enc=secret_enc,
+                    recovery_hashes=hashes,
+                    enabled=enabled,
+                    created_at=utcnow(),
+                )
+                session.add(row)
+            else:
+                row.secret_enc = secret_enc
+                row.recovery_hashes = hashes
+                row.enabled = enabled
+            session.flush()
+            return {"id": row.id, "secret_enc": row.secret_enc, "recovery_hashes": list(hashes), "enabled": enabled}
+    found = _find(role, cleaned)
+    if found is None:
+        found = {"id": str(uuid.uuid4()), "role": role, "email": cleaned, "secret_enc": secret_enc, "recovery_hashes": hashes, "enabled": enabled}
+        _factors().append(found)
+    else:
+        found["secret_enc"] = secret_enc
+        found["recovery_hashes"] = hashes
+        found["enabled"] = enabled
+    return found
+
+
+def save_team_invite(shop_id: str, email: str) -> None:
+    if db.configured():
+        from models import TeamInvite
+
+        with db.session_scope() as session:
+            session.add(
+                TeamInvite(
+                    id=str(uuid.uuid4()),
+                    shop_id=shop_id,
+                    email=email,
+                    age_confirmed=True,
+                    created_at=utcnow(),
+                )
+            )
+        return
+    if not hasattr(db, "memory_team_invites"):
+        db.memory_team_invites = []
+    db.memory_team_invites.append({"shop_id": shop_id, "email": email, "age_confirmed": True, "created_at": utcnow()})
+
+
+def log_address_view(sample_id: str, viewer: str) -> None:
+    if db.configured():
+        from models import AddressView
+
+        with db.session_scope() as session:
+            session.add(AddressView(id=str(uuid.uuid4()), sample_id=sample_id, viewer=viewer, viewed_at=utcnow()))
+        return
+    if not hasattr(db, "memory_address_views"):
+        db.memory_address_views = []
+    db.memory_address_views.append({"sample_id": sample_id, "viewer": viewer, "viewed_at": utcnow()})
+
+
+def log_admin_view(admin_email: str, target: str) -> None:
+    if db.configured():
+        from models import AdminAudit
+
+        with db.session_scope() as session:
+            session.add(
+                AdminAudit(
+                    id=str(uuid.uuid4()),
+                    admin_email=admin_email,
+                    action="view_as",
+                    target=target,
+                    created_at=utcnow(),
+                )
+            )
+        return
+    if not hasattr(db, "memory_admin_audit"):
+        db.memory_admin_audit = []
+    db.memory_admin_audit.append({"admin_email": admin_email, "action": "view_as", "target": target, "created_at": utcnow()})
+
+
+def store_portal_reset(account, token: str) -> None:
+    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    expires = utcnow() + timedelta(minutes=30)
+    account.reset_token_hash = digest
+    account.reset_expires_at = expires
+    _save_account_security(account)
+
+
+def portal_reset_ok(account, token: str, *, now=None) -> bool:
+    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    stored = getattr(account, "reset_token_hash", None)
+    expires = getattr(account, "reset_expires_at", None)
+    if not stored or not expires or not hmac.compare_digest(stored, digest):
+        return False
+    moment = now or utcnow()
+    if getattr(expires, "tzinfo", None) is None and getattr(moment, "tzinfo", None) is not None:
+        expires = expires.replace(tzinfo=moment.tzinfo)
+    return moment <= expires
+
+
+def finish_portal_reset(account, password: str) -> None:
+    import auth
+
+    account.password_hash = auth.hash_password(password)
+    account.reset_token_hash = None
+    account.reset_expires_at = None
+    account.session_epoch = int(getattr(account, "session_epoch", 0) or 0) + 1
+    _save_account_security(account)
+
+
+def _save_account_security(account) -> None:
+    if db.configured():
+        from models import PortalAccount
+
+        with db.session_scope() as session:
+            row = session.get(PortalAccount, account.id)
+            if row is None:
+                return
+            row.password_hash = account.password_hash
+            row.reset_token_hash = getattr(account, "reset_token_hash", None)
+            row.reset_expires_at = getattr(account, "reset_expires_at", None)
+            row.session_epoch = int(getattr(account, "session_epoch", 0) or 0)
+            row.last_user_agent = getattr(account, "last_user_agent", None)
+        return
+    for row in db.memory_portal_accounts:
+        if row.id == account.id:
+            row.password_hash = account.password_hash
+            row.reset_token_hash = getattr(account, "reset_token_hash", None)
+            row.reset_expires_at = getattr(account, "reset_expires_at", None)
+            row.session_epoch = int(getattr(account, "session_epoch", 0) or 0)
+            row.last_user_agent = getattr(account, "last_user_agent", None)

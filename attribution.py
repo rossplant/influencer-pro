@@ -596,6 +596,9 @@ def _import_row(raw: dict, *, dry_run: bool, seen: set[tuple[str, str]]) -> dict
     return {"status": "created", "external_order_id": parsed["order_id"], "shop_id": parsed["shop_id"], "id": stored["id"]}
 
 
+_SALES_KEEP = {"order_id", "date", "product", "sku", "quantity", "gross", "amount", "code", "link", "currency"}
+
+
 def _validated_row(raw: dict) -> dict:
     order_id = str(raw.get("order_id") or "").strip()
     if not order_id:
@@ -663,7 +666,7 @@ def _validated_row(raw: dict) -> dict:
         "source_platform": reporting["source_platform"],
         "channel_kind": reporting["channel_kind"],
         "attribution_note": reporting["platform_note"],
-        "raw": {key: value for key, value in raw.items() if key != "password"},
+        "raw": {key: value for key, value in raw.items() if key in _SALES_KEEP},
     }
 
 

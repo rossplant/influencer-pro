@@ -51,24 +51,33 @@ def _grok_response(usage=None):
 
 
 def test_root_shape_and_version():
-    response = client.get("/")
+    response = client.get("/health")
     assert response.status_code == 200
     body = response.json()
     assert set(body) == {"status", "version", "grok_enabled"}
     assert body["status"] == "Plantr Collab API running"
-    assert body["version"] == "0.28.0"
+    assert body["version"] == "0.29.0"
     assert body["grok_enabled"] is False
+    home = client.get("/")
+    assert home.status_code == 200
+    assert "Plantr Collab" in home.text
+    assert "Hand-picked matches" in home.text
 
 
 def test_root_stays_public_when_api_keys_are_set(monkeypatch):
     monkeypatch.setenv("API_KEYS", "secret-key")
-    response = client.get("/")
+    response = client.get("/health")
     assert response.status_code == 200
-    assert response.json()["version"] == "0.28.0"
+    assert response.json()["version"] == "0.29.0"
+    assert client.get("/").status_code == 200
 
 
 def test_health_matches_the_root_status():
-    assert client.get("/health").json() == client.get("/").json()
+    health = client.get("/health")
+    assert health.status_code == 200
+    assert health.json()["status"] == "Plantr Collab API running"
+    assert "application/json" in health.headers["content-type"]
+    assert "text/html" in client.get("/").headers["content-type"]
 
 
 def test_enrich_fallback_without_xai_key():

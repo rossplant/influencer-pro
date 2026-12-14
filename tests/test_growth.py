@@ -163,14 +163,14 @@ def test_signed_in_consent_revocation_updates_the_account(monkeypatch):
     csrf = client.get("/admin", headers=admin).text.split('name="csrf-token" content="', 1)[1].split('"', 1)[0]
     client.post(
         f"/admin/api/shops/{shop['id']}/login",
-        json={"csrf_token": csrf, "email": "consent@example.com", "password": "password-pass", "password_confirm": "password-pass"},
+        json={"csrf_token": csrf, "email": "consent@example.com", "password": "correct horse battery", "password_confirm": "correct horse battery"},
         headers=admin,
     )
     login = client.get("/seller")
     token = login.text.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
     signed = client.post(
         "/seller/login",
-        data={"email": "consent@example.com", "password": "password-pass", "csrf_token": token},
+        data={"email": "consent@example.com", "password": "correct horse battery", "csrf_token": token},
         follow_redirects=False,
     )
     cookie = {"Cookie": signed.headers["set-cookie"].split(";", 1)[0]}

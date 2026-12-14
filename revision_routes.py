@@ -176,7 +176,7 @@ def register(app, require_admin) -> None:
         row = next((item for item in sample_flow.list_for_creator(session["subject_id"]) if item["id"] == sample_id), None)
         if row is None:
             raise HTTPException(status_code=404, detail="Sample request not found")
-        text = f"{(row.get('product') or {}).get('title') or 'This product'}\n#Ad\n"
+        text = f"AI-generated\n{(row.get('product') or {}).get('title') or 'This product'}\n#Ad\n"
         return Response(text, media_type="text/plain")
 
     @app.get("/uat")
@@ -392,8 +392,7 @@ def register(app, require_admin) -> None:
         <p>These are test accounts. All users must be 18 or over. Enter a date of birth and confirm you are 18 or over, then set a password.</p>
         <form method="post" action="{action}">
           <input type="hidden" name="csrf_token" value="{html.escape(auth.issue_form_token('uat-invite'))}">
-          <label>Date of birth <input name="date_of_birth" type="date" required></label>
-          <label class="check"><input name="age_confirmed" type="checkbox" value="yes" required> I confirm I am 18 or over. All users must be 18 or over.</label>
+          <label class="check"><input name="age_confirmed" type="checkbox" value="yes" required> I confirm I'm 18 or over</label>
           <label>Password <input name="password" type="password" minlength="12" required></label>
           <button type="submit">Set password</button>
         </form>
