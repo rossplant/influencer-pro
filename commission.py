@@ -68,6 +68,10 @@ HOW_TO_CLEAR = (
     "Disputes open for 14 days or more can be reviewed by Plantr. Your live collabs keep running "
     "and you can still edit or correct existing briefs."
 )
+SUPPLIER_PAID_VIA = (
+    ("plantr_tracked", "Plantr Collab links and codes"),
+    ("shopify_collabs", "Shopify Collabs"),
+)
 PAID_VIA = {"plantr_tracked", "tiktok_shop", "shopify_collabs"}
 PLATFORM_PAID = {"tiktok_shop", "shopify_collabs"}
 CENT = Decimal("0.01")
@@ -1095,7 +1099,7 @@ def render_terms(*, shop_name: str, creator_handle: str, product_title: Optional
     when = (f"within {payment_terms_days} days after the end of each month" if payment_terms_days is not None
             else "by the date shown on each monthly statement")
     channel = {
-        "plantr_tracked": "Plantr Collab tracked links and codes",
+        "plantr_tracked": "Plantr Collab links and codes",
         "tiktok_shop": "TikTok Shop (paid by TikTok Shop, not tracked for commission here)",
         "shopify_collabs": "Shopify Collabs (paid by Shopify Collabs, not tracked for commission here)",
     }[paid_via]
@@ -1113,6 +1117,8 @@ def render_terms(*, shop_name: str, creator_handle: str, product_title: Optional
 def create_offer(shop_id: str, *, actor: str, ip: Optional[str], creator_id: str, product_id: Optional[str],
                  shortlist_item_id: Optional[str], commission_rate: Any, payment_terms_days: Optional[int],
                  paid_via: str = "plantr_tracked", abn_warning_acknowledged: bool = False) -> dict:
+    if paid_via == "tiktok_shop":
+        raise HTTPException(status_code=422, detail="TikTok Shop is not open in Australia yet.")
     require_db()
     ensure_not_blocked(shop_id)
     if paid_via not in PAID_VIA:

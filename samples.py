@@ -264,7 +264,29 @@ def _email(email: str, template: str, row: dict) -> None:
 
 
 def list_for_shop(shop_id: str) -> list[dict]:
-    return [row for row in _all() if row["shop_id"] == shop_id]
+    return order_for_supplier([row for row in _all() if row["shop_id"] == shop_id])
+
+
+def order_for_supplier(rows: list[dict]) -> list[dict]:
+    """Influencr and higher sample requests sit above Contributr."""
+
+    def rank(row: dict) -> int:
+        explicit = str(row.get("tier_key") or "")
+        if not explicit:
+            record = db.memory_creators.get(row.get("creator_id") or "")
+            if isinstance(record, dict):
+                explicit = str(record.get("tier_key") or "")
+                if not explicit:
+                    sales = int(record.get("confirmed_sales") or 0)
+                    pilot = bool(record.get("founding_number") or record.get("signup_campaign") == "founding_curators")
+                    import recognition
+
+                    explicit = recognition.tier_status(sales, pilot_invite=pilot)["key"]
+        if not explicit:
+            explicit = "contributr"
+        return 0 if explicit == "contributr" else 1
+
+    return sorted(rows, key=lambda row: (-rank(row), str(row.get("created_at") or "")))
 
 
 def list_for_creator(creator_id: str) -> list[dict]:

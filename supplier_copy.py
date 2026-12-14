@@ -4,7 +4,7 @@ Nothing in this module tells a supplier they have a tier to climb.
 """
 
 HOME_LINE = "Carefully selected Creatrs, matched to your products."
-HOW_STEP = "Track sales and pay Creatrs."
+HOW_STEP = "Manage collabs and pay Creatrs."
 MARKETING_TILE = "Headlinr means 40+ confirmed sales in the last 3 months."
 BILLING_TIP = (
     "Add a card at sign-up. There is no charge before 20 January 2027. "

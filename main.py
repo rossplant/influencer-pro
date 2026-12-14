@@ -59,7 +59,7 @@ HTML_PAGES = (
     "plantr_onboarding.html",
     "onboarding_form.html",
 )
-APP_VERSION = "0.27.4"
+APP_VERSION = "0.28.0"
 
 PromotionStyle = Literal[
     "educational",
@@ -1319,7 +1319,7 @@ async def seller_save_product(request: Request, _: None = Depends(rate_limit_por
         fact_what=str(form.get("fact_what") or ""),
         fact_who=str(form.get("fact_who") or ""),
         selling_fast=str(form.get("selling_fast") or "") == "yes",
-        samples_enabled=str(form.get("samples_enabled") or "") == "yes",
+        sold_via=list(form.getlist("sold_via")),
     )
     return RedirectResponse("/seller/products", status_code=303)
 
