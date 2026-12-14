@@ -46,6 +46,17 @@ def _login(password=PASSWORD, email=EMAIL):
     return response
 
 
+def admin_session(monkeypatch):
+    """An enrolled-enough admin cookie. Setup is skipped when the admin already exists."""
+    _configure(monkeypatch)
+    created = client.post(
+        "/admin/setup",
+        json={"token": "setup-token-value", "password": PASSWORD, "password_confirm": PASSWORD},
+    )
+    assert created.status_code in (200, 410)
+    return _cookie_header(_login())
+
+
 def _event_blob() -> str:
     return json.dumps(
         [
@@ -134,7 +145,7 @@ def test_production_requires_a_key_or_session_and_onboarding_stays_public(monkey
     monkeypatch.delenv("API_KEYS", raising=False)
     assert client.get("/").status_code == 200
     assert client.get("/openapi.json").status_code == 200
-    assert client.post("/onboard-influencer", json=INFLUENCER).status_code == 200
+    assert client.post("/onboard-influencer", json=INFLUENCER).status_code == 401
     assert client.post("/enrich", json=PRODUCT).status_code == 401
 
     monkeypatch.setenv("API_KEYS", "secret-key")

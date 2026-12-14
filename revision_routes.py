@@ -389,7 +389,7 @@ def register(app, require_admin) -> None:
     def _invite_form(action: str, label: str) -> HTMLResponse:
         body = f"""
         <h1>{label} invite</h1>
-        <p>These are test accounts. All users must be 18 or over. Tick the box, then set a password.</p>
+        <p>These are test accounts. All users must be 18 or over. Tick the box, then set a password of at least 15 characters.</p>
         <form method="post" action="{action}">
           <input type="hidden" name="csrf_token" value="{html.escape(auth.issue_form_token('uat-invite'))}">
           <label class="check"><input name="age_confirmed" type="checkbox" value="yes" required> I confirm I'm 18 or over</label>

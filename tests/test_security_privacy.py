@@ -91,12 +91,9 @@ def test_portal_reset_is_single_use_and_ends_the_session(monkeypatch):
     )
     assert saved.status_code == 303
     again_form = client.get(f"/seller/reset/{reset}")
-    second_csrf = again_form.text.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
-    second = client.post(
-        f"/seller/reset/{reset}",
-        data={"csrf_token": second_csrf, "password": "another long passphrase", "password_confirm": "another long passphrase"},
-    )
-    assert second.status_code == 422
+    assert again_form.status_code == 422
+    assert "not valid" in again_form.text
+    assert 'name="password"' not in again_form.text
     account = next(row for row in db.memory_portal_accounts if row.email == "reset@example.com")
     assert account.session_epoch == 1
 
@@ -348,8 +345,15 @@ def test_reenrol_needs_a_current_code_and_emails_a_branded_alert(monkeypatch):
     html_mail = emailer.html_for("password_reset", "Reset your password by opening https://preview.example/seller/reset/token.", {"url": "https://preview.example/seller/reset/token"})
     assert "#C2127F" in html_mail
     assert "https://preview.example/seller/reset/token" in html_mail
-    device = emailer.html_for("new_device", "Your Plantr Collab account was used on a new device.", {"when": "now"})
-    assert "#C2127F" in device and "https://preview.example/" in device
+    device = emailer.html_for(
+        "new_device",
+        "Your Plantr Collab account was used on a new device at 14 Dec 2026, 9:03 am AEDT. If this was not you, reset your password: https://preview.example/creator/forgot",
+        {"when": "14 Dec 2026, 9:03 am AEDT", "reset_url": "https://preview.example/creator/forgot", "url": "https://preview.example/creator/security", "supplier": False},
+    )
+    assert "#C2127F" in device
+    assert "https://preview.example/creator/security" in device
+    assert "https://preview.example/creator/forgot" in device
+    assert "No cut of your sales." not in device
 
 
 def test_supplier_join_requires_the_team_tick_and_stores_the_time(monkeypatch):

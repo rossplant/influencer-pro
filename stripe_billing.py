@@ -306,7 +306,7 @@ def disclosures(role: str, subject_id: str) -> dict:
 
         day = billing_config.sydney_date_label(datetime.fromtimestamp(int(trial_end), tz=timezone.utc))
         main = f"No charge today. Your first charge will be on {day}. Cancel before {day} and you will not be charged."
-    return {"main": main, "plans": rows, "terms": "Seller Terms" if role == "seller" else "Creator and Foundr Terms"}
+    return {"main": main, "plans": rows, "terms": "Seller Terms" if role == "seller" else "Creatr and Foundr Terms"}
 
 
 def record_checkout_acceptance(role: str, subject_id: str, *, tier: str, interval: str, trial_end, ip=None, user_agent=None) -> None:
@@ -315,7 +315,7 @@ def record_checkout_acceptance(role: str, subject_id: str, *, tier: str, interva
     account = _account(role, subject_id) or {}
     offer = billing_config.pilot_offer_code(role, account, tier, interval)
     text = checkout_disclosure(role, tier, interval, offer=offer, trial_end=trial_end)
-    terms = "Seller Terms" if role == "seller" else "Creator and Foundr Terms"
+    terms = "Seller Terms" if role == "seller" else "Creatr and Foundr Terms"
     authorise = legal.CHECKOUT_AUTHORISE.format(terms=terms)
     legal.record(
         subject_type="shop" if role == "seller" else "creator",
@@ -545,7 +545,7 @@ def apply_sale_waiver(creator_id: str) -> dict:
     customer_id = account.get("stripe_customer_id")
     subscription_id = account.get("stripe_subscription_id")
     if not customer_id or not subscription_id:
-        raise HTTPException(status_code=422, detail="Creator has no Stripe subscription")
+        raise HTTPException(status_code=422, detail="Creatr has no Stripe subscription")
     from datetime import datetime, timezone
 
     month_key = datetime.now(timezone.utc).strftime("%Y-%m")

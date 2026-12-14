@@ -21,7 +21,7 @@ def test_landing_copy_is_approved_and_privacy_stays_draft(monkeypatch):
     assert "Sell more. Earn more. Matched with care." in creators.text
     assert "Draft" not in creators.text
     assert "sign up free" not in creators.text.lower()
-    assert "Sell more through the right Creatrs." in sellers.text
+    assert "Hand-picked Creatrs. Your store, your customer. No cut of your sales." in sellers.text
     assert "Apply for a pilot place" in sellers.text
     assert "Foundr number" in creators.text
     assert "48-hour early access is earned at Trendsettr and Headlinr." in creators.text
@@ -62,7 +62,9 @@ def test_first_touch_is_not_overwritten(monkeypatch):
     assert cookie.index("tiktok") < cookie.index("meta")
 
 
-def test_public_creator_login_requires_an_invite():
+def test_public_creator_login_requires_an_invite(monkeypatch):
+    from tests.test_admin import admin_session
+
     response = client.post(
         "/onboard-influencer",
         json={
@@ -72,8 +74,8 @@ def test_public_creator_login_requires_an_invite():
             "email": "open@example.com",
             "password": "correct horse battery",
             "age_confirmed": True,
-            "date_of_birth": "1990-01-01",
         },
+        headers=admin_session(monkeypatch),
     )
     assert response.status_code == 422
     assert "invite-only" in response.json()["detail"]

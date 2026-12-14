@@ -54,6 +54,7 @@ def test_browser_journey_without_sending_email(monkeypatch):
     assert supplier_page.status_code == 200
     assert "text/html" in supplier_page.headers["content-type"]
     assert "All users must be 18 or over" in supplier_page.text
+    assert "15 characters" in supplier_page.text
     csrf = supplier_page.text.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
     joined = client.post(
         f"/uat/invite/s/{supplier}",
@@ -62,6 +63,8 @@ def test_browser_journey_without_sending_email(monkeypatch):
     )
     assert joined.status_code == 303
     assert joined.headers["location"] == "/seller"
+    used = client.get(f"/uat/invite/s/{supplier}", headers=HTML)
+    assert used.status_code == 404
     seller = {"Cookie": joined.headers["set-cookie"].split(";", 1)[0]}
     home = client.get("/seller", headers={**seller, **HTML})
     assert home.status_code == 200 and "Homeware supplier" in home.text

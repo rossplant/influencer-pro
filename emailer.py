@@ -85,11 +85,11 @@ TEMPLATES = {
     },
     "new_device": {
         "subject": "New sign-in to Plantr Collab",
-        "body": "Your Plantr Collab account was used on a new device at {when}. If this was not you, reset your password.",
+        "body": "Your Plantr Collab account was used on a new device at {when}. If this was not you, reset your password: {reset_url}",
     },
     "authenticator_changed": {
         "subject": "Your Plantr Collab authenticator app changed",
-        "body": "{detail} If this was not you, reset your password. {url}",
+        "body": "{detail} If this was not you, reset your password.",
     },
     "first_charge_2_days": {
         "subject": "Your Plantr Collab charge is in 2 days",
@@ -306,7 +306,7 @@ def record_invite_opt_out(email: str) -> None:
 HTML_MAIL = {"password_reset", "admin_password_reset", "new_device", "authenticator_changed"}
 
 
-def branded_html(*, title: str, text: str, button: str = "", url: str = "") -> str:
+def branded_html(*, title: str, text: str, button: str = "", url: str = "", html_text: str = "", footer: bool = False) -> str:
     """A short branded HTML mail. The plain-text part is sent separately."""
     action = ""
     if button and url:
@@ -315,9 +315,11 @@ def branded_html(*, title: str, text: str, button: str = "", url: str = "") -> s
             f'<p style="margin:24px 0"><a href="{safe_url}" '
             'style="background:#C2127F;color:#ffffff;text-decoration:none;padding:12px 18px;'
             f'border-radius:999px;display:inline-block;font-weight:700">{html.escape(button)}</a></p>'
-            f'<p style="color:#5D5A72;font-size:14px">Or copy this link:<br>'
-            f'<a href="{safe_url}" style="color:#C2127F">{html.escape(url)}</a></p>'
+            f'<p style="color:#5D5A72;font-size:14px">Button not working? '
+            f'<a href="{safe_url}" style="color:#C2127F">Open this link</a></p>'
         )
+    paragraph = html_text or f'<p style="color:#0D0B18">{html.escape(text)}</p>'
+    signoff = '<p style="color:#5D5A72;font-size:14px">No cut of your sales.</p>' if footer else ""
     return (
         '<!DOCTYPE html><html lang="en"><body style="margin:0;background:#F6F5FB;font-family:Inter,Arial,sans-serif">'
         '<table role="presentation" width="100%" style="background:#F6F5FB"><tr><td align="center" style="padding:24px">'
@@ -325,9 +327,9 @@ def branded_html(*, title: str, text: str, button: str = "", url: str = "") -> s
         '<tr><td style="padding:24px">'
         '<p style="font-weight:800;color:#C2127F;margin:0 0 8px">Plantr Collab</p>'
         f'<h1 style="font-size:24px;color:#0D0B18">{html.escape(title)}</h1>'
-        f'<p style="color:#0D0B18">{html.escape(text)}</p>'
+        f"{paragraph}"
         f"{action}"
-        '<p style="color:#5D5A72;font-size:14px">No cut of your sales.</p>'
+        f"{signoff}"
         "</td></tr></table></td></tr></table></body></html>"
     )
 
@@ -336,17 +338,31 @@ def html_for(template_key: str, text: str, values: dict) -> Optional[str]:
     if template_key not in HTML_MAIL:
         return None
     url = str(values.get("url") or "")
+    supplier = bool(values.get("supplier"))
     button = ""
+    html_text = ""
+    visible = text
     if template_key in {"password_reset", "admin_password_reset"} and url:
         button = "Reset password"
+        visible = text.replace(url, "").replace("  ", " ").strip(" .") + "."
     elif template_key == "authenticator_changed" and url:
         button = "Review security"
+        visible = text.replace(url, "").replace("  ", " ").strip()
     elif template_key == "new_device":
-        base = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
-        if base:
-            url = base + "/"
-            button = "Open Plantr Collab"
-    return branded_html(title=TEMPLATES[template_key]["subject"].split("{")[0].strip() or "Plantr Collab", text=text, button=button, url=url)
+        button = "Review security" if url else ""
+        when = html.escape(str(values.get("when") or ""))
+        reset = html.escape(str(values.get("reset_url") or ""), quote=True)
+        link = f'<a href="{reset}" style="color:#C2127F">reset your password</a>' if reset else "reset your password"
+        html_text = f'<p style="color:#0D0B18">Your Plantr Collab account was used on a new device at {when}. If this was not you, {link}.</p>'
+        visible = ""
+    return branded_html(
+        title=TEMPLATES[template_key]["subject"].split("{")[0].strip() or "Plantr Collab",
+        text=visible,
+        button=button,
+        url=url,
+        html_text=html_text,
+        footer=supplier,
+    )
 
 
 def send(template_key: str, to_email: str, **values) -> dict:

@@ -1132,6 +1132,7 @@ class UatInvite(Base):
     role: Mapped[str] = mapped_column(String(16), nullable=False)
     email: Mapped[str] = mapped_column(String(255), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    activated_at: Mapped[Optional[datetime]] = mapped_column(UtcDateTime(), nullable=True)
     provider_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     sent_at: Mapped[Optional[datetime]] = mapped_column(UtcDateTime(), nullable=True)
     status: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)

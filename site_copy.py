@@ -41,7 +41,7 @@ SUPPLIER_PAGE = {
     "path": "/pilot-sellers",
     "role": "seller",
     "cohort": "seller_pilot",
-    "headline": "Sell more through the right Creatrs.",
+    "headline": "Hand-picked Creatrs. Your store, your customer. No cut of your sales.",
     "subhead": "Carefully selected, then matched.",
     "support": "Your store, your customer. Creatrs share a link or code that sends buyers to your own site, from any app.",
     "subline": "Find, agree and manage every collab in one place. No cut of your sales.",

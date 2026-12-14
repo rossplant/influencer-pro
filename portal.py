@@ -71,7 +71,7 @@ def create_login(
     if role == "seller" and not _shop_exists(shop_id):
         raise HTTPException(status_code=404, detail="Shop not found")
     if role == "creator" and not _creator_exists(creator_id):
-        raise HTTPException(status_code=404, detail="Creator not found")
+        raise HTTPException(status_code=404, detail="Creatr not found")
     import uat_mode
 
     existing = _find_login(role, cleaned)
@@ -107,6 +107,7 @@ def authenticate(role: str, email: str, password: str, ip: str, *, code: str = "
     import account_security
 
     if account_security.factor_enabled(role, account.email) and not account_security.code_ok(role, account.email, code):
+        auth.note_failure(account_key)
         raise HTTPException(status_code=401, detail="Enter the code from your authenticator app")
     auth.clear_failures(account_key)
     if auth.needs_rehash(stored):
@@ -138,7 +139,7 @@ def require_creator(request: Request) -> dict:
         raise HTTPException(status_code=503, detail="Portal is disabled")
     session = creator_context(request)
     if session is None:
-        raise HTTPException(status_code=401, detail="Creator session required")
+        raise HTTPException(status_code=401, detail="Creatr session required")
     return session
 
 
@@ -420,7 +421,7 @@ def accepted_for_shop(shop_id: str) -> list[dict]:
 def creator_profile(creator_id: str) -> dict:
     creator = services.fetch_creator(creator_id)
     if creator is None:
-        raise HTTPException(status_code=404, detail="Creator not found")
+        raise HTTPException(status_code=404, detail="Creatr not found")
     profile = creator.get("influencer") or {}
     stored = db.memory_creator_objects.get(creator_id)
     number = getattr(stored, "founding_number", None)
@@ -445,7 +446,7 @@ def update_creator_categories(creator_id: str, active: list[str], desired: list[
         with db.session_scope() as session:
             creator = session.get(Creator, creator_id)
             if creator is None:
-                raise HTTPException(status_code=404, detail="Creator not found")
+                raise HTTPException(status_code=404, detail="Creatr not found")
             creator.active_categories = active
             creator.desired_categories = desired
             profile = dict(creator.profile or {})
@@ -456,7 +457,7 @@ def update_creator_categories(creator_id: str, active: list[str], desired: list[
         return
     record = db.memory_creators.get(creator_id)
     if record is None:
-        raise HTTPException(status_code=404, detail="Creator not found")
+        raise HTTPException(status_code=404, detail="Creatr not found")
     record["active_categories"] = active
     record["desired_categories"] = desired
     record["leaderboard_opt_in"] = bool(leaderboard)
@@ -568,7 +569,7 @@ def render_creator(session: Optional[dict], page: str, *, base_url: str = "", **
     profile = creator_profile(session["subject_id"])
     csrf = html.escape(session["csrf"])
     data["locked"] = not stripe_billing.commerce_open("creator", session["subject_id"])
-    banner = "<p class='banner'>Viewing as this creator.</p>" if session.get("impersonator") else ""
+    banner = "<p class='banner'>Viewing as this Creatr.</p>" if session.get("impersonator") else ""
     if data["locked"] and page not in {"profile", "links"}:
         banner += f"<p class='banner'>{html.escape(stripe_billing.SUBSCRIBE_PROMPT)}</p>"
     nav = """
@@ -1883,9 +1884,20 @@ def _touch_login(account, user_agent: str = "") -> None:
     previous = (getattr(account, "last_user_agent", None) or "")
     agent = (user_agent or "")[:255]
     if previous and agent and previous != agent:
+        import os
+
+        import account_security
         import emailer
 
-        emailer.send("new_device", account.email, when=now.isoformat())
+        base = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
+        emailer.send(
+            "new_device",
+            account.email,
+            when=account_security.sydney_time(now),
+            reset_url=f"{base}/{account.role}/forgot" if base else "",
+            url=f"{base}/{account.role}/security" if base else "",
+            supplier=getattr(account, "role", "") == "seller",
+        )
     if db.configured():
         with db.session_scope() as session:
             row = session.get(PortalAccount, account.id)

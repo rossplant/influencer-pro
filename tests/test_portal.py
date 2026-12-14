@@ -35,9 +35,13 @@ def test_operator_api_key_creates_logins_without_csrf(monkeypatch):
     _setup(monkeypatch)
     monkeypatch.setenv("API_KEYS", "operator-key")
     shop = client.post("/shops", json={"name": "Keyed Shop"}, headers={"X-API-Key": "operator-key"}).json()
+    from tests.test_admin import _cookie_header, _login
+
+    admin = _cookie_header(_login())
     creator = client.post(
         "/onboard-influencer",
         json={**INFLUENCER, "handle": "@keyed"},
+        headers=admin,
     ).json()
     seller = client.post(
         f"/admin/api/shops/{shop['id']}/login",
@@ -165,6 +169,7 @@ def test_seller_and_creator_apps(monkeypatch):
     onboard = client.post(
         "/onboard-influencer",
         json={**INFLUENCER, "handle": "@maker", "active_categories": ["home"]},
+        headers=admin_cookie,
     )
     assert onboard.status_code == 200
     assert "password" not in onboard.json()["influencer"]
@@ -253,6 +258,7 @@ def test_portal_flow_with_admin_cookie(monkeypatch):
     creator = client.post(
         "/onboard-influencer",
         json={**INFLUENCER, "handle": "@view", "active_categories": ["home"]},
+        headers=admin_cookie,
     ).json()
     admin_page = client.get("/admin", headers=admin_cookie)
     csrf = _meta_csrf(admin_page.text)

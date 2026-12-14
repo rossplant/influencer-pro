@@ -268,7 +268,7 @@ def log_address_view(sample_id: str, viewer: str) -> None:
     db.memory_address_views.append({"sample_id": sample_id, "viewer": viewer, "viewed_at": utcnow()})
 
 
-def log_admin_view(admin_email: str, target: str) -> None:
+def log_admin_audit(action: str, admin_email: str, target: str) -> None:
     if db.configured():
         from models import AdminAudit
 
@@ -277,7 +277,7 @@ def log_admin_view(admin_email: str, target: str) -> None:
                 AdminAudit(
                     id=str(uuid.uuid4()),
                     admin_email=admin_email,
-                    action="view_as",
+                    action=action,
                     target=target,
                     created_at=utcnow(),
                 )
@@ -285,7 +285,25 @@ def log_admin_view(admin_email: str, target: str) -> None:
         return
     if not hasattr(db, "memory_admin_audit"):
         db.memory_admin_audit = []
-    db.memory_admin_audit.append({"admin_email": admin_email, "action": "view_as", "target": target, "created_at": utcnow()})
+    db.memory_admin_audit.append({"admin_email": admin_email, "action": action, "target": target, "created_at": utcnow()})
+
+
+def log_admin_view(admin_email: str, target: str) -> None:
+    log_admin_audit("view_as", admin_email, target)
+
+
+def sydney_time(when) -> str:
+    """A readable Australia/Sydney time, for emails and the audit log."""
+    from datetime import timezone
+    from zoneinfo import ZoneInfo
+
+    if when is None:
+        return ""
+    if getattr(when, "tzinfo", None) is None:
+        when = when.replace(tzinfo=timezone.utc)
+    local = when.astimezone(ZoneInfo("Australia/Sydney"))
+    hour = local.strftime("%I").lstrip("0") or "12"
+    return f"{local.day} {local.strftime('%b %Y')}, {hour}:{local.strftime('%M %p %Z')}"
 
 
 def store_portal_reset(account, token: str) -> None:

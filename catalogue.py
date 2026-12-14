@@ -178,7 +178,7 @@ def require_curation(why: Any, value: Any, commission: Any) -> float:
     if not _text(why):
         raise HTTPException(status_code=422, detail="Say why you chose this product")
     if not _text(value):
-        raise HTTPException(status_code=422, detail="Say what this product offers creators")
+        raise HTTPException(status_code=422, detail="Say what this product offers Creatrs")
     rate = parse_commission(commission, required=True)
     assert rate is not None
     return rate

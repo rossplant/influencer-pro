@@ -79,8 +79,11 @@ def test_startup_without_database_url(monkeypatch, caplog):
     assert db.engine is None
     assert any("DATABASE_URL" in record.message for record in caplog.records)
 
+    from tests.test_admin import admin_session
+
+    admin = admin_session(monkeypatch)
     assert client.get("/").status_code == 200
-    onboard = client.post("/onboard-influencer", json=INFLUENCER)
+    onboard = client.post("/onboard-influencer", json=INFLUENCER, headers=admin)
     assert onboard.status_code == 200
     assert onboard.json()["id"] in main.INFLUENCERS
 
@@ -240,7 +243,10 @@ def test_onboarding_persists_creator_and_emits(tmp_path, monkeypatch):
         "platforms": ["tiktok"],
         "follower_band": "10k_50k",
     }
-    response = client.post("/onboard-influencer", json=payload)
+    from tests.test_admin import admin_session
+
+    admin = admin_session(monkeypatch)
+    response = client.post("/onboard-influencer", json=payload, headers=admin)
     assert response.status_code == 200
     body = response.json()
     assert set(body) == {"id", "influencer"}
@@ -304,8 +310,11 @@ def test_shop_pilot_defaults_to_starter_with_zero_mrr(tmp_path, monkeypatch):
 
 def test_match_records_placeholder_shortlist(tmp_path, monkeypatch):
     use_database(tmp_path, monkeypatch)
+    from tests.test_admin import admin_session
+
+    admin = admin_session(monkeypatch)
     shop = client.post("/shops", json={"name": "Shop"}).json()
-    onboard = client.post("/onboard-influencer", json=INFLUENCER).json()
+    onboard = client.post("/onboard-influencer", json=INFLUENCER, headers=admin).json()
     enrich = client.post(
         "/enrich",
         json={
@@ -598,6 +607,9 @@ def test_shop_and_creator_routes_use_the_api_key(tmp_path, monkeypatch):
 
 def test_marketplace_fields_round_trip(tmp_path, monkeypatch):
     use_database(tmp_path, monkeypatch)
+    from tests.test_admin import admin_session
+
+    admin = admin_session(monkeypatch)
     shop = client.post(
         "/shops",
         json={"name": "Small seller", "is_underserved": True, "underserved_reason": "Few wholesale accounts"},
@@ -608,6 +620,7 @@ def test_marketplace_fields_round_trip(tmp_path, monkeypatch):
     unknown = client.post(
         "/onboard-influencer",
         json={**INFLUENCER, "handle": "@unknown", "active_categories": ["not-a-category"]},
+        headers=admin,
     )
     assert unknown.status_code == 422
     onboard = client.post(
@@ -625,6 +638,7 @@ def test_marketplace_fields_round_trip(tmp_path, monkeypatch):
             "platforms": ["tiktok"],
             "average_engagement_rate": 0.04,
         },
+        headers=admin,
     )
     assert onboard.status_code == 200
     body = onboard.json()["influencer"]
@@ -660,6 +674,9 @@ def test_marketplace_fields_round_trip(tmp_path, monkeypatch):
 
 def test_market_category_and_lineage_schema(tmp_path, monkeypatch):
     from sqlalchemy.exc import IntegrityError
+    from tests.test_admin import admin_session
+
+    admin = admin_session(monkeypatch)
 
     from models import CreatorProductLink, Shortlist, ShortlistItem, Subscription
 
@@ -692,6 +709,7 @@ def test_market_category_and_lineage_schema(tmp_path, monkeypatch):
             "handle": "@alias",
             "average_engagement_rate": 0.2,
         },
+        headers=admin,
     )
     assert alias.status_code == 200
     assert alias.json()["influencer"]["engagement_rate"] == 0.2
@@ -775,8 +793,11 @@ def test_market_category_and_lineage_schema(tmp_path, monkeypatch):
 
 def test_duplicate_handle_is_rejected(tmp_path, monkeypatch):
     use_database(tmp_path, monkeypatch)
-    assert client.post("/onboard-influencer", json=INFLUENCER).status_code == 200
-    again = client.post("/onboard-influencer", json=INFLUENCER)
+    from tests.test_admin import admin_session
+
+    admin = admin_session(monkeypatch)
+    assert client.post("/onboard-influencer", json=INFLUENCER, headers=admin).status_code == 200
+    again = client.post("/onboard-influencer", json=INFLUENCER, headers=admin)
     assert again.status_code == 409
 
 
@@ -870,6 +891,9 @@ def test_emit_sets_creator_and_item_milestones_once(tmp_path, monkeypatch):
 
 def test_metrics_market_and_subcategory_validation(tmp_path, monkeypatch):
     use_database(tmp_path, monkeypatch)
+    from tests.test_admin import admin_session
+
+    admin = admin_session(monkeypatch)
     shop = client.post("/shops", json={"name": "Codes", "market": "us-east", "country": "gb"}).json()
     assert shop["market"] == "US-EAST"
     assert shop["country"] == "GB"
@@ -882,6 +906,7 @@ def test_metrics_market_and_subcategory_validation(tmp_path, monkeypatch):
             "handle": "@stamped",
             "metrics_as_of": "2026-11-15T01:02:03Z",
         },
+        headers=admin,
     )
     assert stamped.status_code == 200
     with db.session_scope() as session:
@@ -892,6 +917,7 @@ def test_metrics_market_and_subcategory_validation(tmp_path, monkeypatch):
     assert client.post(
         "/onboard-influencer",
         json={**INFLUENCER, "handle": "@badtime", "metrics_as_of": "yesterday"},
+        headers=admin,
     ).status_code == 422
 
     ok = client.post(

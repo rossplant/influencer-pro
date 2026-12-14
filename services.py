@@ -315,7 +315,7 @@ def persist_creator(record: dict) -> None:
             session.flush()
             events.emit("creator_onboarded", creator, "api", handle=creator.handle)
     except IntegrityError as exc:
-        raise HTTPException(status_code=409, detail="A creator with this handle already exists") from exc
+        raise HTTPException(status_code=409, detail="A Creatr with this handle already exists") from exc
 
 
 def fetch_creator(creator_id: str) -> Optional[dict]:

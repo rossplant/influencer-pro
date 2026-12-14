@@ -19,6 +19,25 @@ import touch
 import tracking
 
 
+def _survey_access(request: Request):
+    """The pilot check-in is only for a signed-in supplier who has finished authenticator setup."""
+    import account_security
+
+    seller = portal.seller_context(request)
+    creator = portal.creator_context(request)
+    if creator and seller is None:
+        raise HTTPException(status_code=403, detail="The pilot check-in is for suppliers.")
+    if seller is None or seller.get("role") != "seller":
+        if "text/html" in request.headers.get("accept", ""):
+            return RedirectResponse("/seller", status_code=303)
+        raise HTTPException(status_code=401, detail="Supplier sign-in required")
+    if account_security.setup_required("seller", str(seller.get("email") or "")):
+        if "text/html" in request.headers.get("accept", ""):
+            return RedirectResponse("/seller/security", status_code=303)
+        raise HTTPException(status_code=403, detail="Turn on an authenticator app before continuing.")
+    return None
+
+
 def _draft_reader(request: Request) -> bool:
     import db
     import uat_mode
@@ -312,6 +331,9 @@ def register(app) -> None:
 
     @app.get("/pilot/survey")
     def pilot_survey_page(request: Request):
+        blocked = _survey_access(request)
+        if blocked is not None:
+            return blocked
         import brand_ui
 
         body = """
@@ -342,8 +364,11 @@ def register(app) -> None:
 
     @app.post("/pilot/survey")
     async def pilot_survey_save(request: Request):
+        blocked = _survey_access(request)
+        if blocked is not None:
+            return blocked
         form = await request.form()
-        session = portal.seller_context(request) or portal.creator_context(request)
+        session = portal.seller_context(request)
         role = "seller" if session and session.get("role") == "seller" else "creator"
         subject = session.get("subject_id") if session else None
         email = session.get("email") if session else None

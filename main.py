@@ -894,6 +894,8 @@ def admin_login(body: LoginIn, request: Request):
     import account_security
 
     if account_security.factor_enabled("admin", session_for) and not account_security.code_ok("admin", session_for, body.code):
+        auth.note_failure(account_key)
+        events.record_admin("admin_login_failed", email=_login_email(body.email), reason="invalid")
         raise HTTPException(status_code=401, detail="Enter the code from your authenticator app")
     auth.clear_failures(account_key)
     if user is not None and auth.needs_rehash(password_hash):
@@ -901,6 +903,7 @@ def admin_login(body: LoginIn, request: Request):
     if user is not None:
         admin_data.mark_admin_login(user.email)
     events.record_admin("admin_login_succeeded", email=session_for)
+    account_security.log_admin_audit("sign_in", session_for, "admin")
     return _session_cookie(JSONResponse({"ok": True}), session_for)
 
 
@@ -960,7 +963,11 @@ def admin_reset_page(token: str):
     if not auth.secrets_configured():
         raise HTTPException(status_code=503, detail="Admin area is disabled")
     if admin_data.admin_for_reset_token(token) is None:
-        raise HTTPException(status_code=422, detail="That reset link is not valid.")
+        return _admin_reset_page(
+            "Reset admin password",
+            "<h1>Reset admin password</h1><p>That reset link is not valid or has expired.</p><p><a href='/admin/forgot'>Request a new link</a></p>",
+            status=422,
+        )
     csrf = html.escape(auth.issue_form_token("admin-reset"))
     return _admin_reset_page(
         "Choose a new admin password",
@@ -991,7 +998,11 @@ async def admin_reset(token: str, request: Request):
     if not auth.passwords_match(password, confirmation):
         raise HTTPException(status_code=422, detail="Password confirmation does not match")
     if not admin_data.complete_admin_reset(token, auth.hash_password(password)):
-        raise HTTPException(status_code=422, detail="That reset link is not valid.")
+        return _admin_reset_page(
+            "Reset admin password",
+            "<h1>Reset admin password</h1><p>That reset link is not valid or has expired.</p><p><a href='/admin/forgot'>Request a new link</a></p>",
+            status=422,
+        )
     return RedirectResponse("/admin", status_code=303)
 
 
@@ -1005,9 +1016,16 @@ def admin_logout():
 
 
 @app.get("/admin/security")
-def admin_security_page(admin: str = Depends(require_admin)):
+def admin_security_page(request: Request):
     import account_security
 
+    admin = auth.session_email(request)
+    if not admin:
+        if "text/html" in request.headers.get("accept", ""):
+            return RedirectResponse("/admin", status_code=303)
+        raise HTTPException(status_code=401, detail="Admin session required")
+    if not _admin_available():
+        raise HTTPException(status_code=503, detail="Admin area is disabled")
     token = html.escape(auth.issue_form_token("admin-security"))
     state = "On" if account_security.factor_enabled("admin", admin) else "Off"
     return _admin_reset_page(
@@ -1044,7 +1062,9 @@ async def admin_security_start(request: Request, admin: str = Depends(require_ad
             admin,
             detail="Your authenticator app was reset. Finish setup to turn it on again.",
             url=f"{billing_config.public_base_url(request)}/admin/security",
+            supplier=False,
         )
+    account_security.log_admin_audit("totp_reset", admin, "admin")
     token = html.escape(auth.issue_form_token("admin-security-confirm"))
     return _admin_reset_page(
         "Authenticator app",
@@ -1080,6 +1100,7 @@ async def admin_security_confirm(request: Request, admin: str = Depends(require_
         admin,
         detail="Your authenticator app is now on.",
         url=f"{billing_config.public_base_url(request)}/admin/security",
+        supplier=False,
     )
     return _admin_reset_page("Recovery codes", f"<h1>Recovery codes</h1><p>Save these. Each works once.</p><ul>{listed}</ul>")
 
@@ -1090,21 +1111,16 @@ def admin_audit_page(_: str = Depends(require_admin)):
 
     rows = []
     for row in account_security.list_admin_audit():
-        when = row.get("created_at")
+        when = account_security.sydney_time(row.get("created_at"))
         rows.append(
-            "<tr>"
-            f"<td>{html.escape(str(row.get('admin_email') or ''))}</td>"
-            f"<td>{html.escape(str(row.get('action') or ''))}</td>"
-            f"<td>{html.escape(str(row.get('target') or ''))}</td>"
-            f"<td>{html.escape(str(when or ''))}</td>"
-            "</tr>"
+            "<article class='audit-row' style='background:#fff;border:1px solid #E6E3F0;border-radius:12px;padding:12px;margin:8px 0'>"
+            f"<p style='margin:4px 0;overflow-wrap:anywhere'><strong>Admin</strong> {html.escape(str(row.get('admin_email') or ''))}</p>"
+            f"<p style='margin:4px 0;overflow-wrap:anywhere'><strong>Action</strong> {html.escape(str(row.get('action') or ''))}</p>"
+            f"<p style='margin:4px 0;overflow-wrap:anywhere'><strong>Target</strong> {html.escape(str(row.get('target') or ''))}</p>"
+            f"<p style='margin:4px 0;overflow-wrap:anywhere'><strong>Time</strong> {html.escape(when)}</p>"
+            "</article>"
         )
-    empty = "<tr><td colspan='4'>No audit rows yet.</td></tr>"
-    body = (
-        "<h1>Audit log</h1><table><thead><tr><th>Admin</th><th>Action</th><th>Target</th><th>Time</th></tr></thead><tbody>"
-        + ("".join(rows) or empty)
-        + "</tbody></table>"
-    )
+    body = "<h1>Audit log</h1>" + ("".join(rows) or "<p>No audit rows yet.</p>")
     return _admin_reset_page("Audit log", body)
 
 
@@ -1173,7 +1189,7 @@ def admin_creators(q: str = "", page: int = Query(1, ge=1), page_size: int = Que
 def admin_creator(creator_id: str, _: str = Depends(require_admin)):
     row = admin_data.creator_detail(creator_id)
     if row is None:
-        raise HTTPException(status_code=404, detail="Creator not found")
+        raise HTTPException(status_code=404, detail="Creatr not found")
     return row
 
 
@@ -1350,7 +1366,7 @@ async def admin_view_creator(creator_id: str, request: Request, admin: str = Dep
     fields = await _request_fields(request)
     portal.check_login_csrf(str(fields.get("csrf_token") or ""), "admin")
     if services.fetch_creator(creator_id) is None:
-        raise HTTPException(status_code=404, detail="Creator not found")
+        raise HTTPException(status_code=404, detail="Creatr not found")
     response = _portal_result(request, {"ok": True, "redirect": "/creator"}, "/creator")
     portal.set_role_cookie(response, "creator", admin, creator_id, impersonator=admin)
     import account_security
@@ -2011,14 +2027,24 @@ async def portal_forgot(request: Request):
         account_security_mod = __import__("account_security")
         account_security_mod.store_portal_reset(account, token)
         base = billing_config.public_base_url(request)
-        emailer.send("password_reset", email, url=f"{base}/{role}/reset/{token}")
+        emailer.send("password_reset", email, url=f"{base}/{role}/reset/{token}", supplier=role == "seller")
     return _portal_reset_page("Reset password", f"<h1>Reset password</h1><p>{html.escape(_PORTAL_RESET)}</p>")
+
+
+def _invalid_reset(role: str) -> HTMLResponse:
+    return _portal_reset_page(
+        "Reset password",
+        f"<h1>Reset password</h1><p>That reset link is not valid or has expired.</p><p><a href='/{role}/forgot'>Request a new link</a></p>",
+        status=422,
+    )
 
 
 @app.get("/seller/reset/{token}")
 @app.get("/creator/reset/{token}")
 def portal_reset_page(token: str, request: Request):
     role = "seller" if request.url.path.startswith("/seller") else "creator"
+    if _account_for_reset(role, token) is None:
+        return _invalid_reset(role)
     csrf = html.escape(auth.issue_form_token(f"{role}-reset"))
     return _portal_reset_page(
         "Choose a new password",
@@ -2043,7 +2069,7 @@ async def portal_reset(token: str, request: Request):
         raise HTTPException(status_code=403, detail="CSRF check failed")
     account = _account_for_reset(role, token)
     if account is None:
-        raise HTTPException(status_code=422, detail="That reset link is not valid.")
+        return _invalid_reset(role)
     password = str(form.get("password") or "")
     if not auth.passwords_match(password, str(form.get("password_confirm") or "")):
         raise HTTPException(status_code=422, detail="Password confirmation does not match")
@@ -2073,7 +2099,11 @@ def _account_for_reset(role: str, token: str):
 @app.get("/creator/security")
 def security_page(request: Request):
     role = "seller" if request.url.path.startswith("/seller") else "creator"
-    session = portal.require_seller(request) if role == "seller" else portal.require_creator(request)
+    session = portal.seller_context(request) if role == "seller" else portal.creator_context(request)
+    if session is None:
+        if "text/html" in request.headers.get("accept", ""):
+            return RedirectResponse("/seller" if role == "seller" else "/creator", status_code=303)
+        raise HTTPException(status_code=401, detail="Sign in required")
     import account_security
 
     token = html.escape(session["csrf"])
@@ -2115,6 +2145,7 @@ async def security_start(request: Request):
             session["email"],
             detail="Your authenticator app was reset. Finish setup to turn it on again.",
             url=f"{billing_config.public_base_url(request)}/{role}/security",
+            supplier=role == "seller",
         )
     token = html.escape(session["csrf"])
     body = f"""
@@ -2151,6 +2182,7 @@ async def security_confirm(request: Request):
         session["email"],
         detail="Your authenticator app is now on.",
         url=f"{billing_config.public_base_url(request)}/{role}/security",
+        supplier=role == "seller",
     )
     listed = "".join(f"<li>{html.escape(code)}</li>" for code in codes)
     body = f"<h1>Recovery codes</h1><p>Save these. Each works once.</p><ul>{listed}</ul>"
@@ -2600,7 +2632,7 @@ def get_shop(shop_id: str, _: None = Depends(guard_request)):
 def get_creator(creator_id: str, _: None = Depends(guard_request)):
     creator = services.fetch_creator(creator_id)
     if creator is None:
-        raise HTTPException(status_code=404, detail="Creator not found")
+        raise HTTPException(status_code=404, detail="Creatr not found")
     return creator
 
 
@@ -2720,17 +2752,27 @@ def match(body: MatchIn, _: None = Depends(guard_request)):
     return outcome
 
 
-@app.post("/onboard-influencer")
-def onboard_influencer(influencer: InfluencerIn, request: Request, _: None = Depends(rate_limit_public)):
+def require_enrolled_admin(request: Request) -> str:
+    """Admin session only. Checked before the request body is read."""
     import account_security
 
+    email = auth.session_email(request)
+    if not email:
+        raise HTTPException(status_code=401, detail="Admin session required")
+    if not _admin_available():
+        raise HTTPException(status_code=503, detail="Admin area is disabled")
     account_security.reject_unenrolled_admin(request)
+    return email
+
+
+@app.post("/onboard-influencer", dependencies=[Depends(require_enrolled_admin)])
+def onboard_influencer(influencer: InfluencerIn, request: Request):
     if influencer.email or influencer.password:
         problem = auth.password_problem(influencer.password, influencer.email or "")
         if not influencer.email or not influencer.password or problem:
             raise HTTPException(
                 status_code=422,
-                detail=problem or "Creator login needs an email and a password of at least 15 characters",
+                detail=problem or "Creatr login needs an email and a password of at least 15 characters",
             )
         import creatr_age
 
@@ -2738,7 +2780,7 @@ def onboard_influencer(influencer: InfluencerIn, request: Request, _: None = Dep
         if blocked:
             raise HTTPException(status_code=422, detail=blocked)
         if not influencer.invite_code or not _invite_ok(influencer.invite_code):
-            raise HTTPException(status_code=422, detail="Creator membership is invite-only")
+            raise HTTPException(status_code=422, detail="Creatr membership is invite-only")
     influencer_id = str(uuid.uuid4())
     record = public_profile(influencer, influencer_id)
     services.persist_creator(record)

@@ -146,7 +146,7 @@ def test_protected_routes_accept_a_configured_key(monkeypatch):
     headers = {"X-API-Key": "secret-key"}
 
     onboard = client.post("/onboard-influencer", json=INFLUENCER, headers=headers)
-    assert onboard.status_code == 200
+    assert onboard.status_code == 401
 
     match = client.post(
         "/match",
@@ -162,8 +162,11 @@ def test_protected_routes_accept_a_configured_key(monkeypatch):
     assert blocked.status_code == 401
 
 
-def test_onboard_returns_an_id_and_keeps_the_record():
-    first = client.post("/onboard-influencer", json=INFLUENCER)
+def test_onboard_returns_an_id_and_keeps_the_record(monkeypatch):
+    from tests.test_admin import admin_session
+
+    admin = admin_session(monkeypatch)
+    first = client.post("/onboard-influencer", json=INFLUENCER, headers=admin)
     assert first.status_code == 200
     body = first.json()
     assert body["id"]
@@ -171,19 +174,23 @@ def test_onboard_returns_an_id_and_keeps_the_record():
     assert body["influencer"]["handle"] == "@creator"
     assert main.INFLUENCERS[body["id"]]["areas_of_interest"] == INFLUENCER["areas_of_interest"]
 
-    second = client.post("/onboard-influencer", json=INFLUENCER)
+    second = client.post("/onboard-influencer", json=INFLUENCER, headers=admin)
     assert second.json()["id"] != body["id"]
 
 
-def test_onboard_rejects_a_profile_outside_the_schema():
-    missing = client.post("/onboard-influencer", json={"handle": "@creator"})
+def test_onboard_rejects_a_profile_outside_the_schema(monkeypatch):
+    from tests.test_admin import admin_session
+
+    assert client.post("/onboard-influencer", json={"handle": "@creator"}).status_code == 401
+    admin = admin_session(monkeypatch)
+    missing = client.post("/onboard-influencer", json={"handle": "@creator"}, headers=admin)
     assert missing.status_code == 422
 
     bad_style = dict(INFLUENCER, preferred_promotion_styles=["not-a-style"])
-    assert client.post("/onboard-influencer", json=bad_style).status_code == 422
+    assert client.post("/onboard-influencer", json=bad_style, headers=admin).status_code == 422
 
     bad_availability = dict(INFLUENCER, availability="always")
-    assert client.post("/onboard-influencer", json=bad_availability).status_code == 422
+    assert client.post("/onboard-influencer", json=bad_availability, headers=admin).status_code == 422
 
 
 def test_match_returns_scored_creators():

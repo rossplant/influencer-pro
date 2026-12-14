@@ -6,9 +6,9 @@ from test_api import INFLUENCER, PRODUCT, client
 from tests.test_admin import _cookie_header, _login, _setup
 
 
-def _catalogue():
+def _catalogue(headers):
     shop = client.post("/shops", json={"name": "Pilot Shop", "country": "US", "market": "US"}).json()
-    creator = client.post("/onboard-influencer", json={**INFLUENCER, "handle": "@pilot"}).json()
+    creator = client.post("/onboard-influencer", json={**INFLUENCER, "handle": "@pilot"}, headers=headers).json()
     enriched = client.post(
         "/enrich",
         json={
@@ -31,8 +31,8 @@ def _session(monkeypatch):
 def test_accept_issues_the_link_and_backfill_is_idempotent(monkeypatch):
     import attribution
 
-    shop, creator, product_id = _catalogue()
     headers = _session(monkeypatch)
+    shop, creator, product_id = _catalogue(headers)
     matched = client.post(
         "/match",
         json={"product_id": product_id, "shop_id": shop["id"], "all_onboarded": True},
@@ -54,8 +54,8 @@ def test_accept_issues_the_link_and_backfill_is_idempotent(monkeypatch):
 
 
 def test_link_is_idempotent_and_redirect_logs_a_click(monkeypatch):
-    shop, creator, product_id = _catalogue()
     headers = _session(monkeypatch)
+    shop, creator, product_id = _catalogue(headers)
     assert client.post(
         "/creator-product-links",
         json={"creator_id": creator["id"], "product_id": product_id},
@@ -105,15 +105,15 @@ def test_link_is_idempotent_and_redirect_logs_a_click(monkeypatch):
 
 
 def test_csv_import_is_idempotent_and_reports_row_errors(monkeypatch):
-    shop, creator, product_id = _catalogue()
     headers = _session(monkeypatch)
+    shop, creator, product_id = _catalogue(headers)
     code = client.post(
         "/creator-product-links",
         json={"creator_id": creator["id"], "product_id": product_id},
         headers=headers,
     ).json()["discount_code"]
     other = client.post("/shops", json={"name": "Other Shop"}).json()
-    other_creator = client.post("/onboard-influencer", json={**INFLUENCER, "handle": "@other"}).json()
+    other_creator = client.post("/onboard-influencer", json={**INFLUENCER, "handle": "@other"}, headers=headers).json()
     other_product = client.post(
         "/enrich",
         json={**PRODUCT, "shop_id": other["id"], "title": "Other item", "attributes": {"url": "https://other.example/p"}},
@@ -171,8 +171,8 @@ def test_import_persists_one_order_per_shop(tmp_path, monkeypatch):
 
     use_database(tmp_path, monkeypatch)
     order_day = datetime.now(timezone.utc).date().isoformat()
-    shop, creator, product_id = _catalogue()
     headers = _session(monkeypatch)
+    shop, creator, product_id = _catalogue(headers)
     code = client.post(
         "/creator-product-links",
         json={"creator_id": creator["id"], "product_id": product_id, "destination_url": "https://brand.example/p"},
@@ -204,8 +204,8 @@ def test_csv_import_records_csv_source_and_refunds_update_the_order(monkeypatch)
 
     order_day = datetime.now(timezone.utc).date().isoformat()
 
-    shop, creator, product_id = _catalogue()
     headers = _session(monkeypatch)
+    shop, creator, product_id = _catalogue(headers)
     code = client.post(
         "/creator-product-links",
         json={"creator_id": creator["id"], "product_id": product_id},
