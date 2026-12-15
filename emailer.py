@@ -77,11 +77,11 @@ TEMPLATES = {
     },
     "password_reset": {
         "subject": "Reset your Plantr Collab password",
-        "body": "Reset your password by opening {url}. This link works once and expires in 30 minutes. If you did not ask for this, you can ignore this message.",
+        "body": "Use the button below to reset your password. This link works once and expires in 30 minutes.\n{url}",
     },
     "admin_password_reset": {
         "subject": "Reset your Plantr Collab admin password",
-        "body": "Set a new admin password: {url}. This link works once and expires in 30 minutes. If you did not ask for this, you can ignore this message.",
+        "body": "Use the button below to set a new admin password. This link works once and expires in 30 minutes.\n{url}",
     },
     "new_device": {
         "subject": "New sign-in to Plantr Collab",
@@ -342,9 +342,12 @@ def html_for(template_key: str, text: str, values: dict) -> Optional[str]:
     button = ""
     html_text = ""
     visible = text
-    if template_key in {"password_reset", "admin_password_reset"} and url:
+    if template_key == "password_reset" and url:
         button = "Reset password"
-        visible = text.replace(url, "").replace("  ", " ").strip(" .") + "."
+        visible = "Use the button below to reset your password. This link works once and expires in 30 minutes."
+    elif template_key == "admin_password_reset" and url:
+        button = "Reset password"
+        visible = "Use the button below to set a new admin password. This link works once and expires in 30 minutes."
     elif template_key == "authenticator_changed" and url:
         button = "Review security"
         visible = text.replace(url, "").replace("  ", " ").strip()

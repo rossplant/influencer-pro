@@ -679,6 +679,10 @@ class AuthenticatorRequiredMiddleware:
             await self.app(scope, receive, send)
             return
         target = account_security.setup_redirect(Request(scope), path)
+        if target == "unauth":
+            response = JSONResponse({"detail": "Sign in required"}, status_code=401)
+            await response(scope, receive, send)
+            return
         if target == "json":
             response = JSONResponse(
                 {"detail": "Turn on an authenticator app before continuing."},
@@ -1105,6 +1109,15 @@ async def admin_security_confirm(request: Request, admin: str = Depends(require_
     return _admin_reset_page("Recovery codes", f"<h1>Recovery codes</h1><p>Save these. Each works once.</p><ul>{listed}</ul>")
 
 
+def _audit_target(raw) -> str:
+    text = str(raw or "")
+    if text.startswith("creator:"):
+        return "Creatr: " + text.split(":", 1)[1]
+    if text.startswith("shop:"):
+        return "Supplier: " + text.split(":", 1)[1]
+    return text
+
+
 @app.get("/admin/audit")
 def admin_audit_page(_: str = Depends(require_admin)):
     import account_security
@@ -1116,7 +1129,7 @@ def admin_audit_page(_: str = Depends(require_admin)):
             "<article class='audit-row' style='background:#fff;border:1px solid #E6E3F0;border-radius:12px;padding:12px;margin:8px 0'>"
             f"<p style='margin:4px 0;overflow-wrap:anywhere'><strong>Admin</strong> {html.escape(str(row.get('admin_email') or ''))}</p>"
             f"<p style='margin:4px 0;overflow-wrap:anywhere'><strong>Action</strong> {html.escape(str(row.get('action') or ''))}</p>"
-            f"<p style='margin:4px 0;overflow-wrap:anywhere'><strong>Target</strong> {html.escape(str(row.get('target') or ''))}</p>"
+            f"<p style='margin:4px 0;overflow-wrap:anywhere'><strong>Target</strong> {html.escape(_audit_target(row.get('target')))}</p>"
             f"<p style='margin:4px 0;overflow-wrap:anywhere'><strong>Time</strong> {html.escape(when)}</p>"
             "</article>"
         )

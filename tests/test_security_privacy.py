@@ -188,6 +188,16 @@ def test_admin_view_as_is_audited(monkeypatch):
     assert "view_as" in audit.text
 
 
+def test_seller_api_requires_sign_in_before_the_body_is_read():
+    gate = TestClient(main.app)
+    posted = gate.post("/seller/api/collabs", content=b"")
+    assert posted.status_code == 401
+    assert posted.json()["detail"] == "Sign in required"
+    report = gate.get("/seller/api/commission/source-report")
+    assert report.status_code == 401
+    assert "application/json" in report.headers["content-type"]
+
+
 def _enforce_setup(monkeypatch):
     monkeypatch.setattr(
         account_security,
@@ -342,9 +352,16 @@ def test_reenrol_needs_a_current_code_and_emails_a_branded_alert(monkeypatch):
     assert reset.status_code == 200
     sent = [row for row in db.memory_emails if row["template_key"] == "authenticator_changed"]
     assert sent
-    html_mail = emailer.html_for("password_reset", "Reset your password by opening https://preview.example/seller/reset/token.", {"url": "https://preview.example/seller/reset/token"})
+    html_mail = emailer.html_for(
+        "password_reset",
+        "Use the button below to reset your password. This link works once and expires in 30 minutes.\nhttps://preview.example/seller/reset/token",
+        {"url": "https://preview.example/seller/reset/token", "supplier": True},
+    )
     assert "#C2127F" in html_mail
+    assert "Use the button below to reset your password" in html_mail
+    assert "opening" not in html_mail
     assert "https://preview.example/seller/reset/token" in html_mail
+    assert "No cut of your sales." in html_mail
     device = emailer.html_for(
         "new_device",
         "Your Plantr Collab account was used on a new device at 14 Dec 2026, 9:03 am AEDT. If this was not you, reset your password: https://preview.example/creator/forgot",

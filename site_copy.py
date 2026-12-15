@@ -10,7 +10,7 @@ import html
 
 APPROVED = True
 
-CORE_HEADLINE = "Sell more. Earn more. Matched with care."
+CORE_HEADLINE = "Matched with care."
 CORE_BODY = (
     "An invite-only marketplace connecting carefully selected Creatrs and suppliers. "
     "Creatrs earn commission on the sales they drive; suppliers sell through Creatrs who fit "

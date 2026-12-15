@@ -18,7 +18,9 @@ def test_landing_copy_is_approved_and_privacy_stays_draft(monkeypatch):
     assert creators.status_code == 200
     assert "Find products you genuinely rate." in creators.text
     assert "Request your invite" in creators.text
-    assert "Sell more. Earn more. Matched with care." in creators.text
+    assert "Matched with care." in creators.text
+    assert "Sell more" not in creators.text
+    assert "Earn more" not in creators.text
     assert "Draft" not in creators.text
     assert "sign up free" not in creators.text.lower()
     assert "Hand-picked Creatrs. Your store, your customer. No cut of your sales." in sellers.text

@@ -123,11 +123,21 @@ def authenticator_exempt(path: str) -> bool:
 
 
 def setup_redirect(request, path: str) -> Optional[str]:
-    """A redirect path for a page, or the marker 'json' for an API that must answer 403."""
-    import auth
+    """A redirect path, 'json' for 403, or 'unauth' for 401 before body checks."""
     import portal
 
     seller = portal.seller_context(request)
+    creator = portal.creator_context(request)
+    if path.startswith("/seller/api"):
+        if seller is None:
+            return "unauth"
+        if not seller.get("impersonator") and setup_required("seller", str(seller.get("email") or "")):
+            return "json"
+        return None
+    if path.startswith("/creator/api"):
+        if creator is None:
+            return "unauth"
+        return None
     supplier_path = path.startswith("/seller") or path.startswith("/dashboard") or path.startswith("/pilot/survey")
     if seller and not seller.get("impersonator") and supplier_path:
         if setup_required("seller", str(seller.get("email") or "")):
@@ -135,6 +145,8 @@ def setup_redirect(request, path: str) -> Optional[str]:
                 return "json"
             return "/seller/security"
     if path.startswith("/admin"):
+        import auth
+
         email = auth.session_email(request)
         if email and setup_required("admin", email):
             return "/admin/security"
