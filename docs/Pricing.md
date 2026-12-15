@@ -58,7 +58,7 @@ Internal tier values stay `member`, `curator`, and `elite`. The names on screen 
 
 Allowances refresh each calendar month. Unused matches do not roll over. Trendsettr adds 2 active collabs and Headlinr adds 4. Those are earned tiers, not plans. 5 attributed sales in a calendar month add 3 matches that month, on every plan. Curatr Pro does not say unlimited, and it does not include top placement in shortlists.
 
-Earned Creatr tiers, from confirmed refund-adjusted sales over a rolling 3 months, counted from 20 November 2026: Contributr on joining, Influencr at 5, Trendsettr at 15, Headlinr at 40. Pilot invitees start at Influencr until 20 April 2027. A plan never buys a tier. 48-hour early access is Trendsettr and Headlinr only.
+Earned Creatr tiers, from confirmed refund-adjusted sales over a rolling 3 months, counted from 20 November 2026: Contributr on joining, Influencr at 5, Trendsettr at 15, Headlinr at 40. A drop comes with one month's notice and moves one tier at a time. A plan never buys a tier. 48-hour early access is Trendsettr and Headlinr only.
 
 Suppliers do not earn those tiers. Creatrs see each Creatr's tier when a supplier is choosing. A supplier can show "Pays on time" and, separately, "Top seller". Top seller is free, earned, and does not change match order.
 

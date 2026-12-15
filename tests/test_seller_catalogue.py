@@ -346,7 +346,7 @@ def test_csv_preview_is_unticked_and_drafts_wait_for_completion(monkeypatch):
     template = client.get("/seller/products/csv-template", headers=cookie)
     assert template.status_code == 200
     assert template.headers["content-type"].startswith("text/csv")
-    assert template.text.splitlines()[0] == "title,url,price,category,image_url,commission"
+    assert template.text.splitlines()[0] == "title,url,price,category,image_url,commission,samples"
     page = client.get("/seller/products", headers=cookie)
     csv_text = "\n".join(
         [

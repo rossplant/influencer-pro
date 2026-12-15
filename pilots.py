@@ -507,6 +507,14 @@ def save_survey(
     return {"id": row.id}
 
 
+def _email_notice() -> str:
+    import mailer
+
+    if mailer.ResendMailer.from_env().ready:
+        return "Staging sends email through Resend."
+    return emailer.PROVIDER_REQUIRED
+
+
 def dashboard() -> dict:
     ensure_cohorts()
     cohorts = []
@@ -529,7 +537,7 @@ def dashboard() -> dict:
         "upgrades_by_gate": _gates(),
         "surveys": _survey_count(),
         "applications": [_public_application(row) for row in _applications()],
-        "email_notice": emailer.PROVIDER_REQUIRED,
+        "email_notice": _email_notice(),
     }
 
 

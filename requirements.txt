@@ -10,3 +10,4 @@ stripe>=17.0.0
 httpx
 cryptography>=42
 argon2-cffi>=23.1.0
+qrcode>=7.4.2

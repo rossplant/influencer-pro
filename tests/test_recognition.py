@@ -23,10 +23,10 @@ def test_creatr_ladder_uses_5_15_40_and_ignores_the_plan():
     assert recognition.early_access_hours("contributr", "curator") == 0
 
 
-def test_pilot_invite_starts_at_influencr_until_20_april_2027():
-    assert recognition.tier_key_for(0, pilot_invite=True, on=date(2026, 11, 20)) == "influencr"
-    assert recognition.tier_key_for(0, pilot_invite=True, on=date(2027, 4, 20)) == "influencr"
-    assert recognition.tier_key_for(0, pilot_invite=True, on=date(2027, 4, 21)) == "contributr"
+def test_joining_starts_at_contributr():
+    assert recognition.tier_key_for(0, pilot_invite=True, on=date(2026, 11, 20)) == "contributr"
+    assert recognition.tier_key_for(0, pilot_invite=True, on=date(2027, 4, 20)) == "contributr"
+    assert recognition.tier_key_for(5, pilot_invite=True, on=date(2026, 12, 1)) == "influencr"
     assert recognition.tier_key_for(15, pilot_invite=True, on=date(2026, 12, 1)) == "trendsettr"
     status = recognition.tier_status(12, pilot_invite=True, on=date(2027, 1, 1))
     assert status["label"] == "Influencr"
@@ -177,13 +177,11 @@ def test_two_failed_months_drop_earned_status_and_one_is_a_warning():
     failed = months + [{"month": "2026-12", "passed": False, "excused": False}]
     dropped = recognition.apply_quality(40, failed, on=date(2027, 1, 15))
     assert dropped["demoted"] is True
-    assert dropped["label"] == "Contributr"
+    assert dropped["label"] == "Trendsettr"
     assert dropped["early_access_hours"] == 0
     assert dropped["badges_allowed"] is False
     pilot = recognition.apply_quality(40, failed, pilot_invite=True, on=date(2027, 4, 20))
-    assert pilot["label"] == "Influencr"
-    later = recognition.apply_quality(40, failed, pilot_invite=True, on=date(2027, 4, 21))
-    assert later["label"] == "Contributr"
+    assert pilot["label"] == "Trendsettr"
     supplier = recognition.apply_quality(0, failed, role="supplier")
     assert supplier["badges_allowed"] is False
     assert supplier["quality_standard"] == recognition.QUALITY_STANDARD_SUPPLIER

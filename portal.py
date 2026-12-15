@@ -256,8 +256,7 @@ def save_product(
             attributes["url"] = destination
         elif "url" in attributes:
             attributes.pop("url", None)
-        if (fact_what or "").strip() or (fact_who or "").strip():
-            attributes["key_facts"] = {"what": (fact_what or "").strip(), "who": (fact_who or "").strip()}
+        attributes["key_facts"] = {"what": (fact_what or "").strip(), "who": (fact_who or "").strip()}
         attributes["selling_fast"] = bool(selling_fast)
         attributes["samples_enabled"] = bool(samples_enabled)
         if (promo_rate or "").strip():
@@ -489,7 +488,16 @@ def creator_offers(creator_id: str) -> list[dict]:
         if not recognition.supplier_visible_to_creators({"shopify_domain": item.get("shopify_domain")}):
             continue
         offers.append(item)
-    return offers
+    offers.sort(key=lambda item: 0 if item.get("accepted_at") else 1)
+    seen = set()
+    unique = []
+    for item in offers:
+        key = item.get("product_id") or item.get("id")
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(item)
+    return unique
 
 
 def creator_links(creator_id: str) -> list[dict]:
@@ -505,7 +513,7 @@ def login_message(detail: str) -> str:
     return "That email or password is not right. Try again."
 
 
-def login_page(role: str, error: str = "", *, status: int = 200) -> HTMLResponse:
+def login_page(role: str, error: str = "", *, status: int = 200, email: str = "") -> HTMLResponse:
     purpose = "seller-login" if role == "seller" else "creator-login"
     action = "/seller/login" if role == "seller" else "/creator/login"
     title = "Supplier sign in" if role == "seller" else "Creatr sign in"
@@ -517,7 +525,7 @@ def login_page(role: str, error: str = "", *, status: int = 200) -> HTMLResponse
     <form method="post" action="{action}">
       <input type="hidden" name="csrf_token" value="{html.escape(token)}">
       <label for="email">Email</label>
-      <input id="email" name="email" type="email" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+      <input id="email" name="email" type="email" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" value="{html.escape(email)}" required>
       <label for="password">Password</label>
       <div class="password-row">
         <input id="password" name="password" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required>
@@ -532,6 +540,79 @@ def login_page(role: str, error: str = "", *, status: int = 200) -> HTMLResponse
     return HTMLResponse(_layout(title, body, None, None), status_code=status)
 
 
+def _listing_studio_link() -> str:
+    import listing_studio
+
+    if listing_studio.unavailable_message():
+        return "<p>Listing Studio isn't set up on this environment.</p>"
+    return '<a href="/dashboard/catalogue/listing-studio">Listing Studio</a>'
+
+
+def _supplier_badge_links(shop_id: str) -> str:
+    """Pays on time and Top seller only when the criteria are met."""
+    try:
+        import commission
+
+        statements = commission.list_statements(shop_id=shop_id, viewer="seller")
+    except Exception:
+        return ""
+    pay_total = len(statements)
+    pay_on_time = sum(1 for row in statements if str(row.get("status") or "") in {"confirmed", "paid"})
+    import samples as sample_flow
+
+    delivered = [row for row in sample_flow.list_for_shop(shop_id) if row.get("status") == "delivered"]
+    sample_total = len(delivered)
+    pays = recognition.reliability_badge(pay_on_time, pay_total, sample_total, sample_total)
+    sales = 0
+    creators = set()
+    for row in statements:
+        sales += int(row.get("orders") or row.get("order_count") or 0)
+        if row.get("creator_id"):
+            creators.add(row["creator_id"])
+    top = recognition.top_seller_status(
+        confirmed_sales=sales,
+        distinct_creators=len(creators),
+        pay_on_time=pay_on_time,
+        pay_total=pay_total,
+        samples_on_time=sample_total,
+        sample_total=sample_total,
+    )
+    links = []
+    if pays:
+        links.append('<a href="/seller/badges">Pays on time</a>')
+    if top.get("earned"):
+        links.append('<a href="/seller/badges">Top seller</a>')
+    return " ".join(links)
+
+
+def _product_photo(url) -> str:
+    """A branded block when there is no picture, or the address is only an example."""
+    text = str(url or "").strip()
+    host = ""
+    if text:
+        from urllib.parse import urlparse
+
+        host = urlparse(text).netloc.lower()
+    if not text or host == "example.com" or host.endswith(".example.com") or host.endswith(".example"):
+        return (
+            '<div class="photo-placeholder" role="img" aria-label="No product picture" '
+            'style="width:160px;height:160px;border-radius:16px;background:#C2127F"></div>'
+        )
+    return f"<img src='{html.escape(text)}' alt='' width='160' height='160'>"
+
+
+def _match_label(score) -> str:
+    try:
+        value = float(score)
+    except (TypeError, ValueError):
+        value = 0
+    if value >= 70:
+        return "Strong match"
+    if value >= 40:
+        return "Good match"
+    return "Possible match"
+
+
 def render_seller(session: Optional[dict], page: str, *, base_url: str = "", **data) -> HTMLResponse:
     if not portal_enabled():
         raise HTTPException(status_code=503, detail="Portal is disabled")
@@ -543,22 +624,26 @@ def render_seller(session: Optional[dict], page: str, *, base_url: str = "", **d
     banner = ""
     if session.get("impersonator"):
         banner = "<p class='banner'>Viewing as this shop.</p>"
-    if data["locked"] and page != "profile":
+    if data["locked"] and page not in {"profile", "billing"}:
         banner += f"<p class='banner'>{html.escape(stripe_billing.SUBSCRIBE_PROMPT)}</p>"
-    nav = """
-    <nav>
+    studio = _listing_studio_link()
+    badges = _supplier_badge_links(shop.get("id") or "")
+    tabs = """
       <a href="/seller">Home</a>
       <a href="/seller/products">Catalogue</a>
-      <a href="/dashboard/catalogue/listing-studio">Listing Studio</a>
       <a href="/seller/find">Collabs</a>
       <a href="/seller/samples">Samples</a>
+    """
+    nav = f"""
+      <a href="/seller/billing">Billing</a>
       <a href="/seller/statements">Statements</a>
       <a href="/seller/profile">Settings</a>
-    </nav>
-    <p class="pills"><a href="/seller/badges">Pays on time</a> <a href="/seller/badges">Top seller</a></p>
+      {studio}
+      <a href="mailto:hello@plantr-collab.com">Help</a>
+      {badges}
     """
     content = banner + _seller_body(page, shop, csrf, base_url=base_url, **data)
-    return HTMLResponse(_layout(shop["name"], content, "/seller/logout", session["csrf"], nav=nav))
+    return HTMLResponse(_layout(shop["name"], content, "/seller/logout", session["csrf"], nav=nav, tabs=tabs))
 
 
 def render_creator(session: Optional[dict], page: str, *, base_url: str = "", **data) -> HTMLResponse:
@@ -570,19 +655,22 @@ def render_creator(session: Optional[dict], page: str, *, base_url: str = "", **
     csrf = html.escape(session["csrf"])
     data["locked"] = not stripe_billing.commerce_open("creator", session["subject_id"])
     banner = "<p class='banner'>Viewing as this Creatr.</p>" if session.get("impersonator") else ""
-    if data["locked"] and page not in {"profile", "links"}:
+    if data["locked"] and page not in {"profile", "links", "billing"}:
         banner += f"<p class='banner'>{html.escape(stripe_billing.SUBSCRIBE_PROMPT)}</p>"
-    nav = """
-    <nav>
+    tabs = """
       <a href="/creator">Home</a>
       <a href="/creator/offers">Matches</a>
-      <a href="/creator/links">Sales</a>
+      <a href="/creator/links">Links</a>
       <a href="/creator/statements">Statements</a>
+    """
+    nav = """
+      <a href="/creator/billing">Billing</a>
+      <a href="/creator/samples">My samples</a>
       <a href="/creator/profile">Settings</a>
-    </nav>
+      <a href="mailto:hello@plantr-collab.com">Help</a>
     """
     content = banner + _creator_body(page, profile, csrf, base_url=base_url, **data)
-    return HTMLResponse(_layout(profile.get("handle") or "Creatr", content, "/creator/logout", session["csrf"], nav=nav))
+    return HTMLResponse(_layout(profile.get("handle") or "Creatr", content, "/creator/logout", session["csrf"], nav=nav, tabs=tabs))
 
 
 def _profile_form(shop: dict, csrf: str, error: str) -> str:
@@ -639,7 +727,9 @@ def _listing_studio_page(shop: dict, csrf: str, data: dict) -> str:
             f"<td>{html.escape(str(status))}</td></tr>"
         )
     detail = ""
-    if selected:
+    if selected and listing_studio.unavailable_message() and not (listing_studio.state_for(selected).get("scenes") or listing_studio.state_for(selected).get("angles")):
+        detail = "<p>Listing Studio isn't set up on this environment. You can still add products and match Creatrs.</p>"
+    elif selected:
         state = listing_studio.state_for(selected)
         sheet = state.get("sheet") or {}
         notice = state.get("message") or ("" if state.get("scenes") or state.get("angles") else listing_studio.unavailable_message())
@@ -756,6 +846,7 @@ def _products_page(shop: dict, csrf: str, data: dict) -> str:
     if not data.get("locked"):
         commission = edit.get("commission_rate")
         commission_value = "" if commission is None else str(commission)
+        facts = (edit.get("attributes") or {}).get("key_facts") or {}
         form = f"""
         <h2>{'Edit' if edit else 'Add'} product</h2>
         <form method="post" action="/seller/products">
@@ -771,8 +862,8 @@ def _products_page(shop: dict, csrf: str, data: dict) -> str:
           <label>Commission percent <input name="commission" value="{html.escape(commission_value)}" required></label>
           <label>Promo commission % for 7 to 30 days (optional) <input name="promo_rate" value=""></label>
           <label>Promo length in days <input name="promo_days" inputmode="numeric" placeholder="14"></label>
-          <label>What it is <input name="fact_what" value=""></label>
-          <label>Who it is for <input name="fact_who" value=""></label>
+          <label>What it is <input name="fact_what" value="{html.escape(str(facts.get('what') or ''))}"></label>
+          <label>Who it is for <input name="fact_who" value="{html.escape(str(facts.get('who') or ''))}"></label>
           <label><input type="checkbox" name="selling_fast" value="yes"> Selling fast</label>
           <label><input type="checkbox" name="samples_enabled" value="yes" {"checked" if edit.get("attributes", {}).get("samples_enabled") else ""}> Samples are available for this product</label>
           <fieldset>
@@ -820,6 +911,7 @@ def _csv_preview(csrf: str, rows: list[dict]) -> str:
                 f'<input type="hidden" name="category_{index}" value="{html.escape(row.get("category") or "")}">'
                 f'<input type="hidden" name="image_url_{index}" value="{html.escape(row.get("image_url") or "")}">'
                 f'<input type="hidden" name="commission_{index}" value="{html.escape(row.get("commission_text") or "")}">'
+                f'<input type="hidden" name="samples_{index}" value="{"yes" if row.get("samples_enabled") else ""}">'
             )
         body.append(
             "<tr>"
@@ -860,15 +952,16 @@ def _csv_details(csrf: str, rows: list[dict], error: str) -> str:
               <input type="hidden" name="price_{index}" value="{html.escape(row.get('price_text') or '')}">
               <input type="hidden" name="category_{index}" value="{html.escape(row.get('category') or '')}">
               <input type="hidden" name="image_url_{index}" value="{html.escape(row.get('image_url') or '')}">
+              <input type="hidden" name="samples_{index}" value="{'yes' if row.get('samples_enabled') else ''}">
               <label>Why you chose it <textarea name="why_chosen_{index}" required>{html.escape(row.get('why_chosen') or '')}</textarea></label>
-              <label>Value for creators <textarea name="value_to_creators_{index}" required>{html.escape(row.get('value_to_creators') or '')}</textarea></label>
+              <label>Value for Creatrs <textarea name="value_to_creators_{index}" required>{html.escape(row.get('value_to_creators') or '')}</textarea></label>
               <label>Commission percent <input name="commission_{index}" value="{html.escape(row.get('commission_text') or '')}" required></label>
             </fieldset>
             """
         )
     return f"""
     <h1>Finish each product</h1>
-    <p>These products are not used for matching until each one has a reason, the value for creators, and a commission.</p>
+    <p>These products are not used for matching until each one has a reason, the value for Creatrs, and a commission.</p>
     {banner}
     <form method="post" action="/seller/products/import/save">
       <input type="hidden" name="csrf_token" value="{csrf}">
@@ -904,6 +997,7 @@ def _picked_rows(form, *, all_rows: bool = False) -> list[dict]:
             "category": form.get(f"category_{index}"),
             "image_url": form.get(f"image_url_{index}"),
             "commission": form.get(f"commission_{index}"),
+            "samples": form.get(f"samples_{index}"),
         }
         parsed = catalogue.normalise_import_row(raw)
         if not parsed["ok"]:
@@ -938,6 +1032,7 @@ def save_imported_products(shop_id: str, rows: list[dict], *, as_draft: bool) ->
             image_url=row.get("image_url") or "",
             source="csv",
             as_draft=as_draft,
+            samples_enabled=bool(row.get("samples_enabled")),
         )
     return len(rows)
 
@@ -955,22 +1050,36 @@ def _seller_body(page: str, shop: dict, csrf: str, *, base_url: str = "", **data
         if standing.get("demoted"):
             notice = "Pays on time and Top seller are paused after repeated missed quality months."
         notice_html = f"<p class='banner'>{html.escape(notice)}</p>" if notice else ""
+        review = ""
+        if standing.get("warning") or standing.get("demoted"):
+            review = "<p><a href='/seller/quality-review'>Review a missed month</a></p>"
         return f"""
         <h1>Home</h1>
         <p>{html.escape(supplier_copy.HOME_LINE)}</p>
-        <p>{html.escape(__import__('site_copy').SHORT_LINE)}</p>
-        {__import__('usp').block()}
-        <p>{html.escape(recognition.momentum_line(int(data.get('confirmed_7d') or 0)))}</p>
-        <p>{html.escape(recognition.QUALITY_STANDARD_SUPPLIER)}</p>
         {notice_html}
+        {review}
+        <p><a href="/seller/products">Open catalogue</a></p>
+        """
+    if page == "quality-review":
+        import quality_standing
+
+        months = [
+            row.get("month")
+            for row in quality_standing.months_for("supplier", shop.get("id") or "")
+            if row.get("passed") is False and row.get("month")
+        ]
+        if not months:
+            return "<h1>Review a missed month</h1><p>There is no missed month to review.</p>"
+        choices = "".join(f"<option value='{html.escape(str(month))}'>{html.escape(str(month))}</option>" for month in months)
+        return f"""
+        <h1>Review a missed month</h1>
         <form method="post" action="/seller/quality-review">
           <input type="hidden" name="csrf_token" value="{csrf}">
-          <label>Month <input name="month" placeholder="2026-11" required></label>
+          <label>Month <select name="month" required>{choices}</select></label>
           <label>What happened <input name="note"></label>
           <p>{html.escape(supplier_copy.REVIEW_NOTE)}</p>
           <button type="submit">Request a review</button>
         </form>
-        <p><a href="/seller/products">Open catalogue</a></p>
         """
     if page == "samples":
         import samples as sample_flow
@@ -1049,14 +1158,7 @@ def _seller_body(page: str, shop: dict, csrf: str, *, base_url: str = "", **data
         cards = []
         for match in data.get("matches") or []:
             creator = match.get("creator") or {}
-            earned = recognition.tier_status(
-                0,
-                pilot_invite=bool(creator.get("founding_number") or creator.get("signup_campaign") == "founding_curators"),
-            )
             handle = html.escape(str(creator.get("handle") or creator.get("influencer_id") or ""))
-            handle = f"{handle} · <a href='/seller/creatr-tiers'>{html.escape(earned['label'])}</a>"
-            reasons = "".join(f"<li>{html.escape(str(reason))}</li>" for reason in match.get("reasons") or [])
-            estimates = html.escape(json.dumps(match.get("estimates") or {}, default=str))
             item_id = html.escape(str(match.get("shortlist_item_id") or ""))
             actions = ""
             if item_id and not data.get("locked"):
@@ -1064,7 +1166,15 @@ def _seller_body(page: str, shop: dict, csrf: str, *, base_url: str = "", **data
                 <form method="post" action="/seller/shortlist-items/{item_id}/accept"><input type="hidden" name="csrf_token" value="{csrf}"><button type="submit">Accept</button></form>
                 <form method="post" action="/seller/shortlist-items/{item_id}/decline"><input type="hidden" name="csrf_token" value="{csrf}"><button type="submit">Decline</button></form>
                 """
-            cards.append(f"<article><h3>{handle}</h3><p>Score {html.escape(str(match.get('score')))}</p><ul>{reasons}</ul><pre>{estimates}</pre>{actions}</article>")
+            categories = ", ".join(str(item) for item in (creator.get("active_categories") or []) if item)
+            band = str(creator.get("follower_band") or "")
+            facts = " · ".join(part for part in (categories, band) if part)
+            label = _match_label(match.get("score"))
+            cards.append(
+                f"<article><h3>{handle}</h3>"
+                f"<p>{html.escape(facts)}</p>"
+                f"<p>{html.escape(label)}</p>{actions}</article>"
+            )
         match_form = ""
         if not data.get("locked") and ready:
             match_form = f"""
@@ -1124,7 +1234,7 @@ def _seller_body(page: str, shop: dict, csrf: str, *, base_url: str = "", **data
         {form}
         """
     if page == "billing":
-        return _billing_body("seller", data.get("billing") or {}, csrf, "/seller/billing")
+        return _billing_body("seller", data.get("billing") or {}, csrf, "/seller/billing", hold=str(data.get("billing_hold") or ""))
     return f"<h1>Accepted Creatrs</h1><ul>{''.join(rows) or '<li>None yet.</li>'}</ul><p>{html.escape(supplier_copy.ATTRIBUTION_NOTE)}</p>"
 
 
@@ -1135,6 +1245,14 @@ def _creator_body(page: str, profile: dict, csrf: str, *, base_url: str = "", **
         return _statements_page(data.get("statements") or [], data.get("detail"), role="creator")
     if page == "kit":
         return data.get("kit_html") or "<h1>Content kit</h1>"
+    if page == "my-samples":
+        items = []
+        for row in data.get("samples") or []:
+            items.append(
+                f"<li><a href='/creator/samples/{html.escape(str(row.get('id') or ''))}'>"
+                f"{html.escape(str(row.get('product_title') or 'Sample'))}</a> {html.escape(str(row.get('status') or ''))}</li>"
+            )
+        return f"<h1>My samples</h1><ul>{''.join(items) or '<li>No samples yet.</li>'}</ul>"
     if page == "home":
         sales = int(data.get("confirmed_sales") or 0)
         pilot = bool(profile.get("founding_number") or profile.get("signup_campaign") == "founding_curators")
@@ -1209,10 +1327,7 @@ def _creator_body(page: str, profile: dict, csrf: str, *, base_url: str = "", **
                     f"<input type='hidden' name='csrf_token' value='{csrf}'>"
                     "<button type='submit'>Accept offer</button></form>"
                 )
-            photo = ""
-            image = offer.get("image_url")
-            if image:
-                photo = f"<img src='{html.escape(str(image))}' alt='' width='160' height='160'>"
+            photo = _product_photo(offer.get("image_url"))
             badges = []
             if offer.get("selling_fast"):
                 badges.append("Selling fast")
@@ -1264,11 +1379,12 @@ def _creator_body(page: str, profile: dict, csrf: str, *, base_url: str = "", **
             )
         return f"<h1>Matches</h1>{''.join(blocks) or '<p>No matches yet.</p>'}"
     if page == "sample-request":
-        import samples as sample_flow
-
         product = data.get("product") or {}
+        problem = data.get("sample_error") or ""
+        problem_html = f"<p class='error'>{html.escape(str(problem))}</p>" if problem else ""
         return f"""
         <h1>Request a sample</h1>
+        {problem_html}
         <p>{html.escape(str(product.get('title') or 'This product'))}</p>
         <form method="post" action="/creator/samples">
           <input type="hidden" name="csrf_token" value="{csrf}">
@@ -1346,11 +1462,11 @@ def _creator_body(page: str, profile: dict, csrf: str, *, base_url: str = "", **
     if page == "billing":
         number = profile.get("founding_number")
         badge = f"<p>Foundr #{html.escape(str(number))}</p>" if number else ""
-        return badge + _billing_body("creator", data.get("billing") or {}, csrf, "/creator/billing")
+        return badge + _billing_body("creator", data.get("billing") or {}, csrf, "/creator/billing", hold=str(data.get("billing_hold") or ""))
     return f"<h1>Links and codes</h1><ul>{items or '<li>No links yet.</li>'}</ul>"
 
 
-def _billing_body(role: str, billing: dict, csrf: str, action: str) -> str:
+def _billing_body(role: str, billing: dict, csrf: str, action: str, *, hold: str = "") -> str:
     notice = "" if billing.get("configured") else "<p>Stripe is not configured.</p>"
     if role == "seller":
         notice += f"<p>{html.escape(supplier_copy.BILLING_TIP)}</p>"
@@ -1365,7 +1481,7 @@ def _billing_body(role: str, billing: dict, csrf: str, action: str) -> str:
             extra = " " + html.escape(". ".join(recognition.plan_card_lines(str(plan.get("tier") or "")))) + "."
         plans.append(
             f"<li><strong>{html.escape(plan['label'])}</strong> "
-            f"{html.escape(plan['monthly'])} / month or {html.escape(plan['annual'])} / year, ex GST.{extra}{soon_text}</li>"
+            f"{html.escape(plan['monthly'])} / month or {html.escape(plan['annual'])} / year.{extra}{soon_text}</li>"
         )
     checkout = ""
     subscribed = str(billing.get("subscription_status") or "").strip().lower() in {"active", "trialing", "past_due"}
@@ -1384,11 +1500,14 @@ def _billing_body(role: str, billing: dict, csrf: str, action: str) -> str:
         import legal
 
         found = billing.get("disclosures") or {}
+        texts = {}
+        for row in found.get("plans") or []:
+            texts[(row.get("tier"), row.get("interval"))] = row.get("text") or ""
         detail = "".join(
             f"<li><strong>{html.escape(row['label'])} ({'annual' if row['interval'] == 'year' else 'monthly'})</strong>: {html.escape(row['text'])}</li>"
             for row in found.get("plans") or []
         )
-        main_text = found.get("main") or ""
+        main_text = texts.get((tier, "month")) or ""
         disclosure_html = (
             (f"<p class='disclosure'>{html.escape(main_text)}</p>" if main_text else "")
             + f"<details><summary>What you will pay on each plan</summary><ul>{detail}</ul></details>"
@@ -1403,8 +1522,10 @@ def _billing_body(role: str, billing: dict, csrf: str, action: str) -> str:
             if str(plan.get("monthly") or "").startswith("Included"):
                 continue
             selected = " selected" if plan.get("tier") == tier else ""
+            month_text = html.escape(texts.get((plan.get("tier"), "month"), ""), quote=True)
+            year_text = html.escape(texts.get((plan.get("tier"), "year"), ""), quote=True)
             options.append(
-                f"<option value=\"{html.escape(str(plan.get('tier') or ''))}\"{selected}>"
+                f"<option value=\"{html.escape(str(plan.get('tier') or ''))}\" data-month=\"{month_text}\" data-year=\"{year_text}\"{selected}>"
                 f"{html.escape(str(plan.get('label') or ''))}</option>"
             )
         checkout = f"""
@@ -1417,14 +1538,33 @@ def _billing_body(role: str, billing: dict, csrf: str, action: str) -> str:
           {disclosure_html}
           <button type="submit">Subscribe</button>
         </form>
+        <script>
+        (function () {{
+          var form = document.currentScript.previousElementSibling;
+          if (!form) return;
+          var tier = form.querySelector("[name=tier]");
+          var interval = form.querySelector("[name=interval]");
+          var note = form.querySelector(".disclosure");
+          function show() {{
+            if (!tier || !note) return;
+            var option = tier.options[tier.selectedIndex];
+            var key = interval && interval.value === "year" ? "year" : "month";
+            note.textContent = option ? (option.getAttribute("data-" + key) || "") : "";
+          }}
+          if (tier) tier.addEventListener("change", show);
+          if (interval) interval.addEventListener("change", show);
+        }})();
+        </script>
         {manage}
         """
     prompt = ""
     if billing.get("commerce_open") is False:
         prompt = f"<p class='banner'>{html.escape(stripe_billing.SUBSCRIBE_PROMPT)}</p>"
     shown_status = billing.get("plan_status") or "unsubscribed"
+    hold_html = f"<p class='banner'>{html.escape(hold)}</p>" if hold else ""
     return f"""
     <h1>Subscription</h1>
+    {hold_html}
     {prompt}
     {notice}
     <p>Current plan: {html.escape(str(label))}. Status: {html.escape(str(shown_status))}.</p>
@@ -1485,7 +1625,7 @@ def _tracking_block(
     )
 
 
-def _layout(title: str, body: str, logout_path: Optional[str], csrf: Optional[str], *, nav: str = "") -> str:
+def _layout(title: str, body: str, logout_path: Optional[str], csrf: Optional[str], *, nav: str = "", tabs: str = "") -> str:
     logout = ""
     if logout_path and csrf:
         logout = (
@@ -1493,7 +1633,7 @@ def _layout(title: str, body: str, logout_path: Optional[str], csrf: Optional[st
             f'<input type="hidden" name="csrf_token" value="{html.escape(csrf)}">'
             "<button class='secondary' type='submit'>Sign out</button></form>"
         )
-    return brand_ui.document(title, body, nav=nav, logout=logout)
+    return brand_ui.document(title, body, nav=nav, logout=logout, tabs=tabs)
 
 
 def _approved_listing_tips(product_id: Optional[str]) -> str:
@@ -1948,7 +2088,7 @@ def _statements_page(rows: list, detail: Optional[dict], *, role: str) -> str:
         f"<li><a href='/{role}/statements/{html.escape(str(row.get('id') or ''))}'>{html.escape(str(row.get('period') or 'Statement'))}</a> "
         f"{html.escape(str(row.get('status') or ''))}</li>"
         for row in rows
-    ) or "<li>No statements yet. <small>Coming soon</small></li>"
+    ) or "<li>No statements yet.</li>"
     extra = ""
     if detail:
         extra = (
@@ -1956,7 +2096,7 @@ def _statements_page(rows: list, detail: Optional[dict], *, role: str) -> str:
             f"<p>{html.escape(str(detail.get('status') or ''))}</p>"
             f"<p><a href='/{role}/statements/{html.escape(str(detail.get('id') or ''))}.csv'>Download CSV</a></p>"
         )
-    return f"<h1>Statements</h1><p>Confirmed sales, listed for the month. <small>Coming soon</small></p><ul>{items}</ul>{extra}"
+    return f"<h1>Statements</h1><p>Confirmed sales, listed for the month. Coming soon.</p><ul>{items}</ul>{extra}"
 
 
 def content_kit_page(row: dict, *, base_url: str = "") -> str:

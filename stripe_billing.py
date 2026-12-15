@@ -68,19 +68,17 @@ def client():
 
 
 def pilot_trial_end(role: str, subject_id: str) -> Optional[int]:
-    """Free until the shared pilot end. Stripe needs the trial to end at least 48 hours ahead."""
+    """No charge before 20 January 2027. Stripe needs the trial to end at least 48 hours ahead."""
     from datetime import timedelta
 
-    account = _account(role, subject_id) or {}
-    slug = str(account.get("signup_campaign") or "")
-    if slug not in billing_config.PILOT_COHORTS:
+    account = _account(role, subject_id)
+    if account is None:
         return None
-    import pilots
-
-    cohort = pilots._cohort(slug)
-    end = None if cohort is None else getattr(cohort, "ends_at", None)
-    if end is None:
-        return None
+    if role == "seller":
+        slug = str(account.get("signup_campaign") or "")
+        if slug not in billing_config.PILOT_COHORTS and not account.get("is_pilot"):
+            return None
+    end = billing_config.pilot_end()
     if end.tzinfo is None:
         from datetime import timezone
 
@@ -259,6 +257,12 @@ def checkout_disclosure(role: str, tier: str, interval: str, *, offer: str = "",
         if offer_spec:
             discounted = billing_config.amount_label(offer_spec["discounted_month_cents"])
             months = int(offer_spec["months"])
+            if offer == "PILOTGROWTH":
+                return (
+                    f"No charge today. Free until {first_label}, then {offer} {discounted} a month for {months} months, "
+                    f"then {price} a month, renewing automatically until you cancel. "
+                    f"Cancel before {first_label} and you will not be charged."
+                )
             full_from = billing_config.sydney_date_label(billing_config.add_months(first, months))
             applied = f" Code {offer} applied." if offer == "FOUNDR9" else ""
             return (
@@ -282,8 +286,7 @@ def checkout_disclosure(role: str, tier: str, interval: str, *, offer: str = "",
     if offer_spec:
         discounted = billing_config.amount_label(offer_spec["discounted_month_cents"])
         months = int(offer_spec["months"])
-        full_from = billing_config.sydney_date_label(billing_config.add_months(utcnow(), months))
-        standard += f" {discounted} per month for {months} months, then {price} per month from {full_from}."
+        standard += f" {discounted} per month for {months} months, then {price} per month."
     return standard
 
 

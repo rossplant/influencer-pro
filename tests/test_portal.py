@@ -192,9 +192,9 @@ def test_seller_and_creator_apps(monkeypatch):
         headers=seller_cookie,
     )
     assert found.status_code == 200
-    assert "Score" in found.text
+    assert "Score" not in found.text
     assert "@maker" in found.text
-    assert "est_sales" in found.text or "estimates" in found.text.lower() or "reach" in found.text.lower()
+    assert "Possible match" in found.text or "Good match" in found.text or "Strong match" in found.text
     action = "/seller/shortlist-items/"
     assert action in found.text
     item_id = found.text.split(action, 1)[1].split("/accept", 1)[0]

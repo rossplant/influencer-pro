@@ -17,7 +17,7 @@ def test_warning_email_excuse_and_review_queue(monkeypatch):
     assert standing["demoted"] is False
     assert any(row["template_key"] == "quality_warning" for row in db.memory_emails)
     quality_standing.note_month("creator", "c1", "2026-12", passed=False, email="ada@example.com")
-    assert quality_standing.standing_for("creator", "c1", sales=40)["label"] == "Contributr"
+    assert quality_standing.standing_for("creator", "c1", sales=40)["label"] == "Trendsettr"
     admin = _cookie_header(_login(password=PASSWORD, email=EMAIL))
     missing = client.post(
         "/admin/api/quality/excuse",

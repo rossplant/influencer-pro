@@ -290,12 +290,41 @@ def refresh(row: dict, *, now=None, email: str = "") -> dict:
     return row
 
 
+def _product_title(product_id: str) -> str:
+    if not product_id:
+        return ""
+    if db.configured():
+        from models import Product
+
+        with db.session_scope() as session:
+            product = session.get(Product, product_id)
+            return "" if product is None else (product.title or "")
+    stored = db.memory_products.get(product_id)
+    return str(getattr(stored, "title", "") or "")
+
+
 def _email(email: str, template: str, row: dict) -> None:
     if not email:
         return
     import emailer
 
-    emailer.send(template, email, product=row.get("product_title") or "your sample", due=str(row.get("post_due_on") or ""))
+    title = row.get("product_title") or _product_title(str(row.get("product_id") or "")) or "this product"
+    emailer.send(
+        template,
+        email,
+        product=title,
+        due=str(row.get("post_due_on") or ""),
+        url=_samples_url("creator"),
+        button="My samples",
+    )
+
+
+def _samples_url(role: str) -> str:
+    import os
+
+    base = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    path = "/seller/samples" if role == "seller" else "/creator/samples"
+    return f"{base}{path}" if base else path
 
 
 def list_for_shop(shop_id: str) -> list[dict]:
@@ -391,7 +420,7 @@ def _from_model(row: SampleRequest) -> dict:
         "shop_id": row.shop_id,
         "creator_id": row.creator_id,
         "product_id": row.product_id,
-        "product_title": "",
+        "product_title": _product_title(row.product_id),
         "note": row.note or "",
         "status": row.status,
         "decline_reason": row.decline_reason or "",

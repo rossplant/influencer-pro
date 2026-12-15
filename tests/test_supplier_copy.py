@@ -5,6 +5,7 @@ from datetime import date
 from fastapi.testclient import TestClient
 
 import main
+import quality_standing
 import recognition
 import supplier_copy
 from tests.test_admin import EMAIL, PASSWORD, _cookie_header, _login, _setup
@@ -48,7 +49,11 @@ def test_glossary_says_the_supplier_has_nothing_to_climb(monkeypatch):
     cookie = {"Cookie": signed.headers["set-cookie"].split(";", 1)[0]}
     home = client.get("/seller", headers=cookie).text
     assert "How you move up" not in home
-    assert supplier_copy.REVIEW_NOTE in home
+    assert supplier_copy.REVIEW_NOTE not in home
+    quality_standing.note_month("supplier", shop["id"], "2026-11", passed=False)
+    review = client.get("/seller/quality-review", headers=cookie).text
+    assert supplier_copy.REVIEW_NOTE in review
+    assert "2026-11" in review
     glossary = client.get("/seller/creatr-tiers", headers=cookie).text
     assert supplier_copy.GLOSSARY_LEAD in glossary
     assert "Influencr: a Creatr with 5+" in glossary
