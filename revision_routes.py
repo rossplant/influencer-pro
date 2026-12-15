@@ -94,6 +94,17 @@ def _invite_flash(result: dict) -> tuple[str, bool]:
     return " ".join(bits), failed
 
 
+def _opt_out_form(token: str, lead: str) -> str:
+    safe = html.escape(token)
+    return f"""
+    <p>{html.escape(lead)}</p>
+    <form method="post" action="/invite/opt-out/{safe}">
+      <button type="submit" name="choice" value="out">Opt out</button>
+      <button type="submit" name="choice" value="in">Keep me subscribed</button>
+    </form>
+    """
+
+
 def register(app, require_admin) -> None:
     @app.get("/invite/opt-out/{token}")
     def invite_opt_out(token: str):
@@ -101,9 +112,27 @@ def register(app, require_admin) -> None:
         if not address:
             body = "<h1>Opt out</h1><p>That opt-out link is not valid.</p>"
             return HTMLResponse(brand_ui.document("Opt out", body), status_code=404)
-        emailer.record_invite_opt_out(address)
-        body = "<h1>Opt out</h1><p>You've opted out of Plantr Collab invites.</p>"
+        body = _opt_out_form(token, "Choose whether this address stays on the invite list.")
         return HTMLResponse(brand_ui.document("Opt out", body))
+
+    @app.post("/invite/opt-out/{token}")
+    async def invite_opt_out_choose(token: str, request: Request):
+        address = emailer.read_opt_out_token(token)
+        if not address:
+            body = "<h1>Opt out</h1><p>That opt-out link is not valid.</p>"
+            return HTMLResponse(brand_ui.document("Opt out", body), status_code=404)
+        form = await request.form()
+        if str(form.get("choice") or "") == "out":
+            emailer.record_invite_opt_out(address)
+            body = "<h1>Opt out</h1><p>You've opted out of Plantr Collab invites.</p>" + _opt_out_form(
+                token, "Changed your mind?"
+            )
+            return HTMLResponse(brand_ui.document("Opt out", body))
+        emailer.clear_invite_opt_out(address)
+        body = "<h1>Still subscribed</h1><p>This address stays on the invite list.</p>" + _opt_out_form(
+            token, "You can still opt out."
+        )
+        return HTMLResponse(brand_ui.document("Still subscribed", body))
 
     @app.get("/seller/statements")
     def seller_statements(request: Request):

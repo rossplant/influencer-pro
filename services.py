@@ -844,15 +844,33 @@ def _shop_payload(shop) -> dict:
     }
 
 
+def is_seed_creator(handle: str) -> bool:
+    """Old test and seed Creatrs stay out of a supplier's real match list."""
+    text = (handle or "").strip().lower().lstrip("@")
+    if not text:
+        return False
+    return "test_creator" in text or text.startswith("seed")
+
+
+def _matchable(records: list) -> list:
+    kept = []
+    for record in records:
+        handle = str(record.get("handle") or "")
+        if is_seed_creator(handle):
+            continue
+        kept.append(record)
+    return kept
+
+
 def _creator_payloads(session, creators: Optional[list], all_onboarded: bool) -> list:
     if all_onboarded:
-        return [_creator_from_row(row) for row in session.scalars(select(Creator)).all()]
+        return _matchable([_creator_from_row(row) for row in session.scalars(select(Creator)).all()])
     return [dict(creator) for creator in (creators or [])]
 
 
 def _memory_creators(creators: Optional[list], all_onboarded: bool) -> list:
     if all_onboarded:
-        return [dict(record) for record in db.memory_creators.values()]
+        return _matchable([dict(record) for record in db.memory_creators.values()])
     return [dict(creator) for creator in (creators or [])]
 
 
@@ -862,7 +880,9 @@ def _creator_from_row(row) -> dict:
         {
             "influencer_id": row.id,
             "handle": row.handle,
-            "active_categories": list(row.active_categories or []),
+            "active_categories": list(
+                row.active_categories or profile.get("active_categories") or profile.get("areas_of_interest") or []
+            ),
             "desired_categories": list(row.desired_categories or []),
             "excluded_categories": list(row.excluded_categories or []),
             "excluded_claims": list(row.excluded_claims or []),

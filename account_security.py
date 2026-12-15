@@ -41,6 +41,39 @@ def _decrypt(stored: str) -> bytes:
     return _fernet().decrypt(stored.encode("utf-8"))
 
 
+def pending_secret(role: str, email: str) -> str:
+    """The setup key, while the authenticator is not confirmed yet."""
+    row = _find(role, email)
+    if row is None or row.get("enabled"):
+        return ""
+    try:
+        return _decrypt(row["secret_enc"]).decode("utf-8")
+    except Exception:
+        return ""
+
+
+def otpauth_uri(email: str, secret: str) -> str:
+    from urllib.parse import quote
+
+    label = quote(email.strip().lower())
+    issuer = quote("Plantr Collab")
+    return f"otpauth://totp/{issuer}:{label}?secret={quote(secret)}&issuer={issuer}&algorithm=SHA1&digits=6&period=30"
+
+
+def qr_svg(data: str) -> str:
+    import io
+
+    import qrcode
+    import qrcode.image.svg
+
+    image = qrcode.make(data, image_factory=qrcode.image.svg.SvgPathImage, border=2)
+    buffer = io.BytesIO()
+    image.save(buffer)
+    svg = buffer.getvalue().decode("utf-8")
+    start = svg.find("<svg")
+    return svg[start:] if start >= 0 else ""
+
+
 def totp_code(secret: bytes, *, at: Optional[float] = None) -> str:
     counter = int((time.time() if at is None else at) // 30)
     digest = hmac.new(secret, struct.pack(">Q", counter), hashlib.sha1).digest()

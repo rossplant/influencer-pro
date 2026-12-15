@@ -259,6 +259,12 @@ def checkout_disclosure(role: str, tier: str, interval: str, *, offer: str = "",
         if offer_spec:
             discounted = billing_config.amount_label(offer_spec["discounted_month_cents"])
             months = int(offer_spec["months"])
+            if offer == "PILOTGROWTH":
+                return (
+                    f"No charge today. Free until {first_label}, then {offer} {discounted} a month for {months} months, "
+                    f"then {price} a month, renewing automatically until you cancel. "
+                    f"Cancel before {first_label} and you will not be charged."
+                )
             full_from = billing_config.sydney_date_label(billing_config.add_months(first, months))
             applied = f" Code {offer} applied." if offer == "FOUNDR9" else ""
             return (
@@ -282,8 +288,7 @@ def checkout_disclosure(role: str, tier: str, interval: str, *, offer: str = "",
     if offer_spec:
         discounted = billing_config.amount_label(offer_spec["discounted_month_cents"])
         months = int(offer_spec["months"])
-        full_from = billing_config.sydney_date_label(billing_config.add_months(utcnow(), months))
-        standard += f" {discounted} per month for {months} months, then {price} per month from {full_from}."
+        standard += f" {discounted} per month for {months} months, then {price} per month."
     return standard
 
 

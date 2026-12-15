@@ -290,6 +290,15 @@ def invite_opted_out(email: str) -> bool:
     return wanted in getattr(db, "memory_invite_opt_outs", set())
 
 
+def clear_invite_opt_out(email: str) -> None:
+    wanted = (email or "").strip().lower()
+    if not wanted:
+        return
+    opted = getattr(db, "memory_invite_opt_outs", set())
+    opted.discard(wanted)
+    db.memory_invite_opt_outs = opted
+
+
 def record_invite_opt_out(email: str) -> None:
     wanted = email.strip().lower()
     if not wanted:

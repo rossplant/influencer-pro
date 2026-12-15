@@ -92,7 +92,7 @@ def test_approved_invites_fill_every_placeholder(monkeypatch, tmp_path):
             "creatr_invite",
             "https://influencer-pro-staging.up.railway.app/uat/invite/c/def",
             "Your Plantr Collab invite",
-            "Two months on us, and you start at Influencr today.",
+            "Two months on us, and you start at Contributr.",
             "Set up my Creatr profile",
             "creatr-invite-email.html",
         ),
@@ -180,8 +180,16 @@ def test_unsubscribe_link_records_the_opt_out(monkeypatch):
 
     url = emailer.invite_opt_out_url("https://example.com", "Person@Example.com")
     token = url.rsplit("/", 1)[1]
-    page = TestClient(main.app).get(f"/invite/opt-out/{token}", headers={"Accept": "text/html"})
+    client = TestClient(main.app)
+    page = client.get(f"/invite/opt-out/{token}", headers={"Accept": "text/html"})
     assert page.status_code == 200
-    assert "opted out" in page.text
+    assert "Opt out" in page.text
+    assert emailer.invite_opted_out("person@example.com") is False
+    chosen = client.post(f"/invite/opt-out/{token}", data={"choice": "out"})
+    assert chosen.status_code == 200
+    assert "opted out" in chosen.text
     assert emailer.invite_opted_out("person@example.com") is True
     assert emailer.invite_opted_out("other@example.com") is False
+    back = client.post(f"/invite/opt-out/{token}", data={"choice": "in"})
+    assert back.status_code == 200
+    assert emailer.invite_opted_out("person@example.com") is False

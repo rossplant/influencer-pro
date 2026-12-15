@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.30.0
+
+Journey fixes from the staging dry run. Stripe stays sandbox only. This does not merge.
+
+- The Samples tick is saved with the product. A closed sample request stays inside the Creatr menu.
+- Checkout without an operator name shows a branded page with the menu.
+- A new Creatr with categories is matchable. Seed handles such as @ross_test_creator are left out of match lists.
+- Billing is in both menus. The plan paragraph follows the picked plan. Growth is free until 20 January 2027, then PILOTGROWTH at A$39.50 a month for 3 months, then A$79. The extra "ex GST" is gone.
+- Creatrs start at Contributr. Influencr is 5 confirmed sales, Trendsettr 15, Headlinr 40. A drop has one month's notice and moves one tier at a time. The invite email matches.
+- User-facing creator wording says Creatr. Match cards show a handle, categories, a followers band and a plain label. Duplicate matches are removed. Statements say Coming soon once. Pays on time and Top seller appear only when earned.
+- The admin pilots notice says staging sends through Resend when it is configured.
+- Authenticator setup has a QR code and a phone link, and reloading the page shows the setup again.
+- A missing authenticator code keeps the email on the sign-in form.
+- An unsubscribe link asks before it opts the address out, and the address can opt back in.
+- A new supplier Home is short. The review form is on its own page, and only when a month was missed.
+- Listing Studio stays out of the menu when the image and text services are not configured.
+- Supplier tabs are Home, Catalogue, Collabs, Samples and Menu. Creatr tabs are Home, Matches, Links, Statements and Menu. Creatrs have My samples. Help is hello@plantr-collab.com.
+
 ## 0.29.0
 
 Security and privacy. Stripe stays sandbox only. This does not merge. Passkeys wait for a later batch.

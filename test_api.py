@@ -56,7 +56,7 @@ def test_root_shape_and_version():
     body = response.json()
     assert set(body) == {"status", "version", "grok_enabled"}
     assert body["status"] == "Plantr Collab API running"
-    assert body["version"] == "0.29.0"
+    assert body["version"] == "0.30.0"
     assert body["grok_enabled"] is False
     home = client.get("/")
     assert home.status_code == 200
@@ -68,7 +68,7 @@ def test_root_stays_public_when_api_keys_are_set(monkeypatch):
     monkeypatch.setenv("API_KEYS", "secret-key")
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json()["version"] == "0.29.0"
+    assert response.json()["version"] == "0.30.0"
     assert client.get("/").status_code == 200
 
 

@@ -59,7 +59,7 @@ QUALITY_STANDARD_SUPPLIER = (
 QUALITY_BAR = QUALITY_STANDARD_CREATR
 EXCUSE_REASONS = ("supplier_or_courier_delay", "platform_error", "other")
 QUALITY_WARNING = (
-    "Last month missed the quality standard. One more month in a row removes earned status."
+    "Last month missed the quality standard. You have one month's notice before your tier drops by one step."
 )
 
 # Plans buy matches and collab slots. Tiers do not buy matches.
@@ -160,9 +160,6 @@ def tier_key_for(sales: int, *, pilot_invite: bool = False, on: Optional[date] =
     for row in TIERS:
         if int(sales) >= int(row["sales"]):
             earned = row["key"]
-    if pilot_invite and on <= PILOT_FLOOR_UNTIL:
-        if _rank(earned) < _rank("influencr"):
-            return "influencr"
     return earned
 
 
@@ -196,7 +193,7 @@ def tier_status(sales: int, *, pilot_invite: bool = False, on: Optional[date] = 
         "next_label": "" if nxt is None else nxt["label"],
         "next_sales": None if nxt is None else nxt["sales"],
         "early_access_hours": EARLY_ACCESS_HOURS if key in EARLY_ACCESS_TIERS else 0,
-        "pilot_floor": bool(pilot_invite and on <= PILOT_FLOOR_UNTIL),
+        "pilot_floor": False,
     }
 
 
@@ -258,10 +255,15 @@ def consecutive_failures(months: list) -> int:
     return streak
 
 
+def drop_one_tier(key: str) -> str:
+    """A drop moves one step down the ladder, never straight to the bottom."""
+    order = [row["key"] for row in TIERS]
+    if key not in order:
+        return "contributr"
+    return order[max(0, order.index(key) - 1)]
+
+
 def floor_tier(pilot_invite: bool, on: Optional[date] = None) -> str:
-    on = on or datetime.now(timezone.utc).date()
-    if pilot_invite and on <= PILOT_FLOOR_UNTIL:
-        return "influencr"
     return "contributr"
 
 
@@ -283,12 +285,15 @@ def apply_quality(sales: int, months: list, *, pilot_invite: bool = False, on: O
             "notice": QUALITY_WARNING if warning else "",
             "quality_standard": QUALITY_STANDARD_SUPPLIER,
         }
+    earned = tier_key_for(sales, pilot_invite=pilot_invite, on=on)
     if demoted:
-        key = floor_tier(pilot_invite, on)
+        key = drop_one_tier(earned)
         early = 0
+        notice = "Your tier has dropped by one step."
     else:
-        key = tier_key_for(sales, pilot_invite=pilot_invite, on=on)
+        key = earned
         early = EARLY_ACCESS_HOURS if key in EARLY_ACCESS_TIERS else 0
+        notice = QUALITY_WARNING if warning else ""
     return {
         "role": "creator",
         "demoted": demoted,
@@ -298,7 +303,7 @@ def apply_quality(sales: int, months: list, *, pilot_invite: bool = False, on: O
         "label": tier_label(key),
         "early_access_hours": early,
         "badges_allowed": not demoted,
-        "notice": QUALITY_WARNING if warning else "",
+        "notice": notice,
         "quality_standard": QUALITY_STANDARD_CREATR,
     }
 

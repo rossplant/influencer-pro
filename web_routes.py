@@ -586,6 +586,18 @@ async def _checkout(request: Request, role: str):
             user_agent=request.headers.get("user-agent"),
         )
     except HTTPException as exc:
+        if exc.status_code == 503:
+            billing = stripe_billing.shop_status(session["subject_id"]) if role == "seller" else stripe_billing.creator_status(session["subject_id"])
+            renderer = portal.render_seller if role == "seller" else portal.render_creator
+            page = renderer(
+                session,
+                "billing",
+                base_url=base,
+                billing=billing,
+                billing_hold="Checkout isn't open on this environment yet. We'll turn it on once the operator name is set. You can keep using the rest of Plantr Collab.",
+            )
+            page.status_code = 503
+            return page
         if exc.status_code != 409:
             raise
         try:

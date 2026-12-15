@@ -59,7 +59,7 @@ HTML_PAGES = (
     "plantr_onboarding.html",
     "onboarding_form.html",
 )
-APP_VERSION = "0.29.0"
+APP_VERSION = "0.30.0"
 
 PromotionStyle = Literal[
     "educational",
@@ -1437,6 +1437,12 @@ def creator_matches_alias():
     return RedirectResponse("/creator/offers", status_code=302)
 
 
+@app.get("/seller/quality-review")
+def seller_quality_review_page(request: Request, _: None = Depends(rate_limit_portal)):
+    session = portal.seller_context(request)
+    return portal.render_seller(session, "quality-review", base_url=billing_config.public_base_url(request))
+
+
 @app.post("/seller/quality-review")
 async def seller_quality_review(request: Request, _: None = Depends(rate_limit_portal)):
     session = portal.require_seller(request)
@@ -1531,6 +1537,7 @@ async def seller_save_product(request: Request, _: None = Depends(rate_limit_por
         fact_what=str(form.get("fact_what") or ""),
         fact_who=str(form.get("fact_who") or ""),
         selling_fast=str(form.get("selling_fast") or "") == "yes",
+        samples_enabled=str(form.get("samples_enabled") or "") == "yes",
         sold_via=list(form.getlist("sold_via")),
     )
     return RedirectResponse("/seller/products", status_code=303)
@@ -1972,9 +1979,9 @@ async def seller_login(request: Request, _: None = Depends(rate_limit_portal)):
             user_agent=request.headers.get("user-agent") or "",
         )
     except HTTPException as exc:
-        return portal.login_page("seller", portal.login_message(str(exc.detail)), status=exc.status_code)
+        return portal.login_page("seller", portal.login_message(str(exc.detail)), status=exc.status_code, email=str(form.get("email") or ""))
     if account is None:
-        return portal.login_page("seller", portal.login_message("Invalid email or password"), status=401)
+        return portal.login_page("seller", portal.login_message("Invalid email or password"), status=401, email=str(form.get("email") or ""))
     import account_security
 
     target = "/seller/security" if not account_security.factor_enabled("seller", account.email) else "/seller/profile"
@@ -2119,22 +2126,44 @@ def security_page(request: Request):
         raise HTTPException(status_code=401, detail="Sign in required")
     import account_security
 
+    renderer = portal.render_seller if role == "seller" else portal.render_creator
+    secret = "" if account_security.factor_enabled(role, session["email"]) else account_security.pending_secret(role, session["email"])
+    body = _authenticator_body(role, session, secret)
+    return renderer(session, "security", base_url=billing_config.public_base_url(request), security_html=body)
+
+
+def _authenticator_body(role: str, session: dict, secret: str) -> str:
+    import account_security
+
     token = html.escape(session["csrf"])
     required = "Required for supplier accounts." if role == "seller" else "Optional. Required before you change payout details."
     enabled = account_security.factor_enabled(role, session["email"])
     state = "On" if enabled else "Off"
-    body = f"""
+    setup = ""
+    if secret:
+        uri = account_security.otpauth_uri(session["email"], secret)
+        setup = f"""
+        <p>Scan this code, or open it on your phone. The text key is there if you need to type it.</p>
+        <div id="totp-qr">{account_security.qr_svg(uri)}</div>
+        <p><a href="{html.escape(uri)}">Open in your authenticator app</a></p>
+        <p id="totp-secret">{html.escape(secret)}</p>
+        <form method="post" action="/{role}/security/confirm">
+          <input type="hidden" name="csrf_token" value="{token}">
+          <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+          <button type="submit">Confirm authenticator</button>
+        </form>
+        """
+    return f"""
     <h1>Authenticator app</h1>
     <p>{required} No SMS. Passkeys are not available yet.</p>
     <p>Status: {state}</p>
+    {setup}
     <form method="post" action="/{role}/security/start">
       <input type="hidden" name="csrf_token" value="{token}">
       <label>Current code, if an authenticator is already on <input name="code" inputmode="numeric" autocomplete="one-time-code"></label>
       <button type="submit">Set up authenticator</button>
     </form>
     """
-    renderer = portal.render_seller if role == "seller" else portal.render_creator
-    return renderer(session, "security", base_url=billing_config.public_base_url(request), security_html=body)
 
 
 @app.post("/seller/security/start")
@@ -2160,19 +2189,15 @@ async def security_start(request: Request):
             url=f"{billing_config.public_base_url(request)}/{role}/security",
             supplier=role == "seller",
         )
-    token = html.escape(session["csrf"])
-    body = f"""
-    <h1>Authenticator app</h1>
-    <p>Enter this key in your authenticator app.</p>
-    <p id="totp-secret">{html.escape(started['secret'])}</p>
-    <form method="post" action="/{role}/security/confirm">
-      <input type="hidden" name="csrf_token" value="{token}">
-      <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
-      <button type="submit">Confirm authenticator</button>
-    </form>
-    """
     renderer = portal.render_seller if role == "seller" else portal.render_creator
+    body = _authenticator_body(role, session, started["secret"])
     return renderer(session, "security", base_url=billing_config.public_base_url(request), security_html=body)
+
+
+@app.get("/seller/security/start")
+@app.get("/creator/security/start")
+def security_start_page(request: Request):
+    return security_page(request)
 
 
 @app.post("/seller/security/confirm")
@@ -2248,6 +2273,15 @@ def creator_offers_page(request: Request, _: None = Depends(rate_limit_portal)):
     return portal.render_creator(session, "offers", base_url=billing_config.public_base_url(request), offers=offers)
 
 
+@app.get("/creator/samples")
+def creator_samples(request: Request, _: None = Depends(rate_limit_portal)):
+    session = portal.creator_context(request)
+    import samples as sample_flow
+
+    rows = sample_flow.list_for_creator(session["subject_id"]) if session else []
+    return portal.render_creator(session, "my-samples", base_url=billing_config.public_base_url(request), samples=rows)
+
+
 @app.get("/creator/samples/request")
 def creator_sample_request(request: Request, product: str = "", _: None = Depends(rate_limit_portal)):
     session = portal.creator_context(request)
@@ -2263,18 +2297,29 @@ async def creator_sample_create(request: Request, _: None = Depends(rate_limit_p
     import samples as sample_flow
 
     product = _sample_product(session["subject_id"], str(form.get("product_id") or ""))
-    row = sample_flow.request_sample(
-        shop_id=product["shop_id"],
-        creator_id=session["subject_id"],
-        product=product,
-        note=str(form.get("note") or ""),
-        address={
-            "address_line": str(form.get("address_line") or ""),
-            "suburb": str(form.get("suburb") or ""),
-            "region": str(form.get("region") or ""),
-            "postcode": str(form.get("postcode") or ""),
-        },
-    )
+    try:
+        row = sample_flow.request_sample(
+            shop_id=product["shop_id"],
+            creator_id=session["subject_id"],
+            product=product,
+            note=str(form.get("note") or ""),
+            address={
+                "address_line": str(form.get("address_line") or ""),
+                "suburb": str(form.get("suburb") or ""),
+                "region": str(form.get("region") or ""),
+                "postcode": str(form.get("postcode") or ""),
+            },
+        )
+    except HTTPException as exc:
+        page = portal.render_creator(
+            session,
+            "sample-request",
+            base_url=billing_config.public_base_url(request),
+            product=product,
+            sample_error=str(exc.detail),
+        )
+        page.status_code = exc.status_code
+        return page
     return RedirectResponse(f"/creator/samples/{row['id']}", status_code=303)
 
 
@@ -2476,9 +2521,9 @@ async def creator_login(request: Request, _: None = Depends(rate_limit_portal)):
             user_agent=request.headers.get("user-agent") or "",
         )
     except HTTPException as exc:
-        return portal.login_page("creator", portal.login_message(str(exc.detail)), status=exc.status_code)
+        return portal.login_page("creator", portal.login_message(str(exc.detail)), status=exc.status_code, email=str(form.get("email") or ""))
     if account is None:
-        return portal.login_page("creator", portal.login_message("Invalid email or password"), status=401)
+        return portal.login_page("creator", portal.login_message("Invalid email or password"), status=401, email=str(form.get("email") or ""))
     response = RedirectResponse("/creator/profile", status_code=303)
     portal.set_role_cookie(response, "creator", account.email, account.creator_id)
     return response

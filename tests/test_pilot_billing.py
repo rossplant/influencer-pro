@@ -67,10 +67,9 @@ def test_checkout_disclosure_matches_the_acceptance_wording():
     end = int(PILOT_END.timestamp())
     seller = stripe_billing.checkout_disclosure("seller", "growth", "month", offer="PILOTGROWTH", trial_end=end)
     assert seller == (
-        "No charge today. Your first charge of A$39.50 (ex GST) will be on 20 January 2027. "
-        "You will pay A$39.50 a month for 3 months, then A$79 a month from 20 April 2027, "
-        "renewing automatically until you cancel. Cancel before 20 January 2027 and you will not be charged. "
-        "The pilot is at no charge until 20 January 2027 unless cancelled."
+        "No charge today. Free until 20 January 2027, then PILOTGROWTH A$39.50 a month for 3 months, "
+        "then A$79 a month, renewing automatically until you cancel. "
+        "Cancel before 20 January 2027 and you will not be charged."
     )
     foundr = stripe_billing.checkout_disclosure("creator", "curator", "month", offer="FOUNDR9", trial_end=end)
     assert foundr == (

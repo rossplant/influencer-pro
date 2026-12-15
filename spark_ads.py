@@ -21,7 +21,7 @@ import db
 import shopify_sync
 from models import CollabAgreement, CollabSparkAd, CommissionAuditLog, CreatorProductLink, utcnow
 
-HELPER = "Boosted posts must keep the creator's ad disclosure. Plantr doesn't run or pay for ads."
+HELPER = "Boosted posts must keep the Creatr's ad disclosure. Plantr doesn't run or pay for ads."
 MIN_DAYS = 7
 MAX_DAYS = 365
 
