@@ -261,6 +261,8 @@ def test_opt_out_waits_for_a_choice_and_can_be_reversed(monkeypatch):
     restored = app.post(f"/invite/opt-out/{token}", data={"choice": "in"})
     assert emailer.invite_opted_out("journey@example.com") is False
     assert "Still subscribed" in restored.text
+    assert "Keep me subscribed" not in restored.text
+    assert ">Opt out<" in restored.text
     again = app.post(f"/invite/opt-out/{token}", data={"choice": "out"})
     assert "You've opted out" in again.text
     assert "Opt back in" in again.text
@@ -278,6 +280,7 @@ def test_sample_request_email_is_branded_and_names_the_product():
         {"handle": "@ada", "product": "Stoneware bowl", "url": "https://preview.example/seller/samples", "button": "Open samples", "supplier": True},
     )
     assert "#C2127F" in page
+    assert 'name="viewport" content="width=device-width, initial-scale=1.0"' in page
     assert "@ada" in page
     assert "Stoneware bowl" in page
     assert "Open samples" in page
@@ -318,6 +321,7 @@ def test_sample_request_email_is_branded_and_names_the_product():
         html_mail = emailer.html_for(key, text, filler)
         assert html_mail
         assert "#C2127F" in html_mail
+        assert 'name="viewport" content="width=device-width, initial-scale=1.0"' in html_mail
 
 
 def test_pending_authenticator_key_survives_a_reload():
@@ -387,3 +391,67 @@ def test_pilot_checkout_charges_nothing_until_20_january(monkeypatch):
     assert "then A$79" in message
     db.memory_creator_objects["plain-creatr"] = SimpleNamespace(id="plain-creatr", signup_campaign="", founding_number=None)
     assert stripe_billing.pilot_trial_end("creator", "plain-creatr") == end
+
+
+def test_a_zero_trial_checkout_shows_trial_straight_away():
+    creator = SimpleNamespace(
+        id="curatr-trial",
+        plan_tier="member",
+        plan_status="invited",
+        subscription_status=None,
+        stripe_customer_id=None,
+        stripe_subscription_id=None,
+        billing_interval=None,
+    )
+    db.memory_creator_objects[creator.id] = creator
+    stripe_billing.apply_event(
+        {
+            "id": "evt_trial_checkout",
+            "type": "checkout.session.completed",
+            "data": {
+                "object": {
+                    "payment_status": "no_payment_required",
+                    "amount_total": 0,
+                    "customer": "cus_curatr",
+                    "subscription": "sub_curatr",
+                    "metadata": {"role": "creator", "subject_id": creator.id, "tier": "curator", "interval": "month"},
+                }
+            },
+        }
+    )
+    assert creator.plan_tier == "curator"
+    assert creator.plan_status == "trial"
+    assert creator.subscription_status == "trialing"
+    stripe_billing.apply_event(
+        {
+            "id": "evt_zero_invoice",
+            "type": "checkout.session.completed",
+            "data": {
+                "object": {
+                    "payment_status": "paid",
+                    "amount_total": 0,
+                    "customer": "cus_curatr",
+                    "subscription": "sub_curatr",
+                    "metadata": {"role": "creator", "subject_id": creator.id, "tier": "curator", "interval": "month"},
+                }
+            },
+        }
+    )
+    assert creator.plan_status == "trial"
+    stripe_billing.apply_event(
+        {
+            "id": "evt_zero_paid",
+            "type": "invoice.paid",
+            "data": {
+                "object": {
+                    "id": "in_zero",
+                    "amount_paid": 0,
+                    "currency": "aud",
+                    "subscription": "sub_curatr",
+                    "customer": "cus_curatr",
+                    "metadata": {"role": "creator", "subject_id": creator.id, "tier": "curator", "interval": "month"},
+                }
+            },
+        }
+    )
+    assert creator.plan_status == "trial"

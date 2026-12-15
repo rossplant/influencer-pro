@@ -1439,8 +1439,9 @@ def _creator_body(page: str, profile: dict, csrf: str, *, base_url: str = "", **
               <button type="submit">Mark delivered</button>
             </form>
             """
+        title = str(row.get("product_title") or "").strip() or "Sample"
         return f"""
-        <h1>Sample</h1>
+        <h1>{html.escape(title)}</h1>
         {reminder}
         <p>Status: {html.escape(status)}</p>
         <p>{html.escape(row.get('note') or '')}</p>
