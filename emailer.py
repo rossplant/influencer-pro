@@ -358,9 +358,15 @@ def branded_html(*, title: str, text: str, button: str = "", url: str = "", html
     paragraph = html_text or f'<p style="color:#0D0B18">{html.escape(text)}</p>'
     signoff = '<p style="color:#5D5A72;font-size:14px">No cut of your sales.</p>' if footer else ""
     return (
-        '<!DOCTYPE html><html lang="en"><body style="margin:0;background:#F6F5FB;font-family:Inter,Arial,sans-serif">'
-        '<table role="presentation" width="100%" style="background:#F6F5FB"><tr><td align="center" style="padding:24px">'
-        '<table role="presentation" width="100%" style="max-width:560px;background:#ffffff;border-radius:16px">'
+        '<!DOCTYPE html><html lang="en"><head>'
+        '<meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
+        '<meta name="x-apple-disable-message-reformatting">'
+        '<meta name="format-detection" content="telephone=no,address=no,email=no,date=no">'
+        "<style>body,table,td,a{-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%}</style>"
+        '</head><body style="margin:0;background:#F6F5FB;font-family:Inter,Arial,sans-serif">'
+        '<table role="presentation" width="100%" style="background:#F6F5FB;width:100%"><tr><td align="center" style="padding:24px">'
+        '<table role="presentation" width="100%" style="width:100%;max-width:560px;background:#ffffff;border-radius:16px">'
         '<tr><td style="padding:24px">'
         '<p style="font-weight:800;color:#C2127F;margin:0 0 8px">Plantr Collab</p>'
         f'<h1 style="font-size:24px;color:#0D0B18">{html.escape(title)}</h1>'

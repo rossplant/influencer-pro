@@ -585,6 +585,26 @@ def grant_elite(creator_id: str) -> dict:
     return {"creator_id": creator_id, "plan_tier": "elite", "coupon": "elite_grant_3mo"}
 
 
+def _checkout_amount(session_obj: Any) -> Optional[int]:
+    amount = _attr(session_obj, "amount_total")
+    if amount is None:
+        amount = _attr(session_obj, "amount_due")
+    if amount is None:
+        return None
+    try:
+        return int(amount)
+    except (TypeError, ValueError):
+        return None
+
+
+def _checkout_is_trial(session_obj: Any) -> bool:
+    """A trial checkout is A$0 today. Stripe reports no_payment_required, or paid with amount 0."""
+    payment_status = str(_attr(session_obj, "payment_status") or "")
+    if payment_status == "no_payment_required":
+        return True
+    return payment_status == "paid" and _checkout_amount(session_obj) == 0
+
+
 def _apply_checkout(session_obj: dict) -> None:
     metadata = _attr(session_obj, "metadata") or {}
     role = str(_attr(metadata, "role") or "")
@@ -593,7 +613,7 @@ def _apply_checkout(session_obj: dict) -> None:
     subscription_id = str(_attr(session_obj, "subscription") or "")
     if role and subject_id:
         payment_status = str(_attr(session_obj, "payment_status") or "")
-        paid = payment_status in {"paid", "no_payment_required"}
+        on_trial = _checkout_is_trial(session_obj) or payment_status != "paid"
         _save_account(
             role,
             subject_id,
@@ -602,8 +622,8 @@ def _apply_checkout(session_obj: dict) -> None:
                 "stripe_subscription_id": subscription_id or None,
                 "plan_tier": str(_attr(metadata, "tier") or ""),
                 "billing_interval": str(_attr(metadata, "interval") or "month"),
-                "subscription_status": "active" if paid else "trialing",
-                "plan_status": "active" if paid else "trial",
+                "subscription_status": "trialing" if on_trial else "active",
+                "plan_status": "trial" if on_trial else "active",
             },
         )
 

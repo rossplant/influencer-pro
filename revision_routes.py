@@ -134,9 +134,14 @@ def register(app, require_admin) -> None:
             """
             return HTMLResponse(brand_ui.document("Opted out", body))
         emailer.clear_invite_opt_out(address)
-        body = "<h1>Still subscribed</h1><p>This address stays on the invite list.</p>" + _opt_out_form(
-            token, "You can still opt out."
-        )
+        safe = html.escape(token)
+        body = f"""
+        <h1>Still subscribed</h1>
+        <p>This address stays on the invite list.</p>
+        <form method="post" action="/invite/opt-out/{safe}">
+          <button type="submit" name="choice" value="out">Opt out</button>
+        </form>
+        """
         return HTMLResponse(brand_ui.document("Still subscribed", body))
 
     @app.get("/seller/statements")
