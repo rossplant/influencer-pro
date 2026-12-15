@@ -59,7 +59,7 @@ HTML_PAGES = (
     "plantr_onboarding.html",
     "onboarding_form.html",
 )
-APP_VERSION = "0.28.0"
+APP_VERSION = "0.29.0"
 
 PromotionStyle = Literal[
     "educational",
@@ -116,7 +116,6 @@ class InfluencerIn(BaseModel):
     password: Optional[str] = None
     invite_code: Optional[str] = None
     age_confirmed: bool = False
-    date_of_birth: Optional[str] = None
 
 
 class ClaimIn(BaseModel):
@@ -180,6 +179,7 @@ class MatchIn(BaseModel):
 class LoginIn(BaseModel):
     email: str
     password: str
+    code: str = ""
 
 
 class SetupIn(BaseModel):
@@ -303,9 +303,14 @@ def guard_request(request: Request) -> None:
     provided = request.headers.get("x-api-key", "")
     key_ok = bool(keys) and bool(provided) and _key_matches(provided, keys)
     session_email = auth.session_email(request)
-    if key_ok or session_email:
-        identity = f"session:{session_email}" if session_email else f"key:{provided}"
-        enforce_rate_limit(identity)
+    if key_ok:
+        enforce_rate_limit(f"key:{provided}")
+        return
+    if session_email:
+        import account_security
+
+        account_security.reject_unenrolled_admin(request)
+        enforce_rate_limit(f"session:{session_email}")
         return
     enforce_rate_limit(f"ip:{client_ip(request)}")
     if keys or auth.locked_environment():
@@ -362,6 +367,9 @@ def require_login_operator(request: Request) -> str:
     if not email:
         enforce_rate_limit(f"ip:{client_ip(request)}")
         raise HTTPException(status_code=401, detail="Admin session required")
+    import account_security
+
+    account_security.reject_unenrolled_admin(request)
     enforce_rate_limit(f"session:{email}")
     return email
 
@@ -654,6 +662,44 @@ class StagingRobotsMiddleware:
 app.add_middleware(StagingRobotsMiddleware)
 
 
+class AuthenticatorRequiredMiddleware:
+    """Suppliers, seller teammates, and admins finish authenticator setup first."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path") or "/"
+        import account_security
+
+        if account_security.authenticator_exempt(path):
+            await self.app(scope, receive, send)
+            return
+        target = account_security.setup_redirect(Request(scope), path)
+        if target == "unauth":
+            response = JSONResponse({"detail": "Sign in required"}, status_code=401)
+            await response(scope, receive, send)
+            return
+        if target == "json":
+            response = JSONResponse(
+                {"detail": "Turn on an authenticator app before continuing."},
+                status_code=403,
+            )
+            await response(scope, receive, send)
+            return
+        if target:
+            response = RedirectResponse(target, status_code=303)
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(AuthenticatorRequiredMiddleware)
+
+
 class HttpsRedirectMiddleware:
     """http:// on the public Railway host becomes https. Local tests stay on http."""
 
@@ -718,14 +764,31 @@ def _attach_grok_obs(request: Request, grok: Dict[str, Any]) -> None:
     request.state.grok_model = obs.get("model")
 
 
-@app.get("/")
 @app.get("/health")
-def root():
+def health():
     return {
         "status": "Plantr Collab API running",
         "version": APP_VERSION,
         "grok_enabled": bool(os.getenv("GROK_API_KEY") or os.getenv("XAI_API_KEY")),
     }
+
+
+@app.get("/")
+def home(request: Request):
+    if portal.seller_context(request):
+        return RedirectResponse("/seller", status_code=302)
+    if portal.creator_context(request):
+        return RedirectResponse("/creator", status_code=302)
+    if auth.session_email(request):
+        return RedirectResponse("/admin", status_code=302)
+    import brand_ui
+
+    body = """
+    <h1>Plantr Collab</h1>
+    <p>Hand-picked matches. Your store, your customer. No cut of your sales.</p>
+    <p><a href="/founding-curators">Creatrs</a> · <a href="/pilot-sellers">Suppliers</a></p>
+    """
+    return HTMLResponse(brand_ui.document("Plantr Collab", body))
 
 
 @app.get("/plantr_onboarding.html")
@@ -788,8 +851,9 @@ async def admin_setup(request: Request):
         raise HTTPException(status_code=401, detail="Invalid setup token")
     password = str(payload.get("password") or "")
     confirmation = str(payload.get("password_confirm") or "")
-    if len(password) < 12:
-        raise HTTPException(status_code=422, detail="Password must be at least 12 characters")
+    problem = auth.password_problem(password, auth.admin_email())
+    if problem:
+        raise HTTPException(status_code=422, detail=problem)
     if not auth.passwords_match(password, confirmation):
         raise HTTPException(status_code=422, detail="Password confirmation does not match")
     if admin_data.admin_exists(auth.admin_email()):
@@ -816,19 +880,34 @@ def admin_login(body: LoginIn, request: Request):
         expected = auth.admin_email()
     if not _admin_available() and not auth.admin_enabled(user_exists=user is not None):
         raise HTTPException(status_code=503, detail="Admin area is disabled")
+    account_key = f"admin:{expected}"
+    if auth.account_locked(account_key):
+        raise HTTPException(status_code=429, detail="Too many login attempts", headers={"Retry-After": "60"})
     if not auth.login_attempt_allowed(client_ip(request)):
         events.record_admin("admin_login_failed", email=_login_email(body.email), reason="rate_limited")
         raise HTTPException(status_code=429, detail="Too many login attempts", headers={"Retry-After": "900"})
     if not password_hash:
         auth.verify_password(body.password, "invalid")
+        auth.note_failure(account_key)
         events.record_admin("admin_login_failed", email=_login_email(body.email), reason="invalid")
         raise HTTPException(status_code=401, detail="Invalid email or password")
     if not auth.credentials_match(body.email, body.password, password_hash, expected=expected):
+        auth.note_failure(account_key)
         events.record_admin("admin_login_failed", email=_login_email(body.email), reason="invalid")
         raise HTTPException(status_code=401, detail="Invalid email or password")
+    import account_security
+
+    if account_security.factor_enabled("admin", session_for) and not account_security.code_ok("admin", session_for, body.code):
+        auth.note_failure(account_key)
+        events.record_admin("admin_login_failed", email=_login_email(body.email), reason="invalid")
+        raise HTTPException(status_code=401, detail="Enter the code from your authenticator app")
+    auth.clear_failures(account_key)
+    if user is not None and auth.needs_rehash(password_hash):
+        admin_data.set_admin_password(user.email, auth.hash_password(body.password))
     if user is not None:
         admin_data.mark_admin_login(user.email)
     events.record_admin("admin_login_succeeded", email=session_for)
+    account_security.log_admin_audit("sign_in", session_for, "admin")
     return _session_cookie(JSONResponse({"ok": True}), session_for)
 
 
@@ -888,7 +967,11 @@ def admin_reset_page(token: str):
     if not auth.secrets_configured():
         raise HTTPException(status_code=503, detail="Admin area is disabled")
     if admin_data.admin_for_reset_token(token) is None:
-        raise HTTPException(status_code=422, detail="That reset link is not valid.")
+        return _admin_reset_page(
+            "Reset admin password",
+            "<h1>Reset admin password</h1><p>That reset link is not valid or has expired.</p><p><a href='/admin/forgot'>Request a new link</a></p>",
+            status=422,
+        )
     csrf = html.escape(auth.issue_form_token("admin-reset"))
     return _admin_reset_page(
         "Choose a new admin password",
@@ -896,8 +979,8 @@ def admin_reset_page(token: str):
         <h1>Choose a new admin password</h1>
         <form method="post" action="/admin/reset/{html.escape(token)}">
           <input type="hidden" name="csrf_token" value="{csrf}">
-          <label>New password <input name="password" type="password" minlength="12" autocomplete="new-password" required></label>
-          <label>Confirm <input name="password_confirm" type="password" minlength="12" autocomplete="new-password" required></label>
+          <label>New password <input name="password" type="password" minlength="15" autocomplete="new-password" required></label>
+          <label>Confirm <input name="password_confirm" type="password" minlength="15" autocomplete="new-password" required></label>
           <button type="submit">Save password</button>
         </form>
         """,
@@ -913,12 +996,17 @@ async def admin_reset(token: str, request: Request):
         raise HTTPException(status_code=403, detail="CSRF check failed")
     password = str(form.get("password") or "")
     confirmation = str(form.get("password_confirm") or "")
-    if len(password) < 12:
-        raise HTTPException(status_code=422, detail="Password must be at least 12 characters")
+    problem = auth.password_problem(password, auth.admin_email())
+    if problem:
+        raise HTTPException(status_code=422, detail=problem)
     if not auth.passwords_match(password, confirmation):
         raise HTTPException(status_code=422, detail="Password confirmation does not match")
     if not admin_data.complete_admin_reset(token, auth.hash_password(password)):
-        raise HTTPException(status_code=422, detail="That reset link is not valid.")
+        return _admin_reset_page(
+            "Reset admin password",
+            "<h1>Reset admin password</h1><p>That reset link is not valid or has expired.</p><p><a href='/admin/forgot'>Request a new link</a></p>",
+            status=422,
+        )
     return RedirectResponse("/admin", status_code=303)
 
 
@@ -929,6 +1017,124 @@ def admin_logout():
     response = JSONResponse({"ok": True})
     response.delete_cookie(auth.COOKIE_NAME, path="/", secure=True, httponly=True, samesite="lax")
     return response
+
+
+@app.get("/admin/security")
+def admin_security_page(request: Request):
+    import account_security
+
+    admin = auth.session_email(request)
+    if not admin:
+        if "text/html" in request.headers.get("accept", ""):
+            return RedirectResponse("/admin", status_code=303)
+        raise HTTPException(status_code=401, detail="Admin session required")
+    if not _admin_available():
+        raise HTTPException(status_code=503, detail="Admin area is disabled")
+    token = html.escape(auth.issue_form_token("admin-security"))
+    state = "On" if account_security.factor_enabled("admin", admin) else "Off"
+    return _admin_reset_page(
+        "Authenticator app",
+        f"""
+        <h1>Authenticator app</h1>
+        <p>Required for admin sign-in once it is on. No SMS. Passkeys are not available yet.</p>
+        <p>Status: {state}</p>
+        <form method="post" action="/admin/security/start">
+          <input type="hidden" name="csrf_token" value="{token}">
+          <label>Current code, if an authenticator is already on <input name="code" inputmode="numeric" autocomplete="one-time-code"></label>
+          <button type="submit">Set up authenticator</button>
+        </form>
+        """,
+    )
+
+
+@app.post("/admin/security/start")
+async def admin_security_start(request: Request, admin: str = Depends(require_admin)):
+    import account_security
+
+    form = await request.form()
+    if not auth.form_token_ok(str(form.get("csrf_token") or ""), "admin-security"):
+        raise HTTPException(status_code=403, detail="CSRF check failed")
+    try:
+        started = account_security.begin_enrolment("admin", admin, str(form.get("code") or ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if started.get("changed"):
+        import emailer
+
+        emailer.send(
+            "authenticator_changed",
+            admin,
+            detail="Your authenticator app was reset. Finish setup to turn it on again.",
+            url=f"{billing_config.public_base_url(request)}/admin/security",
+            supplier=False,
+        )
+    account_security.log_admin_audit("totp_reset", admin, "admin")
+    token = html.escape(auth.issue_form_token("admin-security-confirm"))
+    return _admin_reset_page(
+        "Authenticator app",
+        f"""
+        <h1>Authenticator app</h1>
+        <p>Enter this key in your authenticator app.</p>
+        <p id="totp-secret">{html.escape(started['secret'])}</p>
+        <form method="post" action="/admin/security/confirm">
+          <input type="hidden" name="csrf_token" value="{token}">
+          <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+          <button type="submit">Confirm authenticator</button>
+        </form>
+        """,
+    )
+
+
+@app.post("/admin/security/confirm")
+async def admin_security_confirm(request: Request, admin: str = Depends(require_admin)):
+    import account_security
+
+    form = await request.form()
+    if not auth.form_token_ok(str(form.get("csrf_token") or ""), "admin-security-confirm"):
+        raise HTTPException(status_code=403, detail="CSRF check failed")
+    try:
+        codes = account_security.confirm_factor("admin", admin, str(form.get("code") or ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    listed = "".join(f"<li>{html.escape(code)}</li>" for code in codes)
+    import emailer
+
+    emailer.send(
+        "authenticator_changed",
+        admin,
+        detail="Your authenticator app is now on.",
+        url=f"{billing_config.public_base_url(request)}/admin/security",
+        supplier=False,
+    )
+    return _admin_reset_page("Recovery codes", f"<h1>Recovery codes</h1><p>Save these. Each works once.</p><ul>{listed}</ul>")
+
+
+def _audit_target(raw) -> str:
+    text = str(raw or "")
+    if text.startswith("creator:"):
+        return "Creatr: " + text.split(":", 1)[1]
+    if text.startswith("shop:"):
+        return "Supplier: " + text.split(":", 1)[1]
+    return text
+
+
+@app.get("/admin/audit")
+def admin_audit_page(_: str = Depends(require_admin)):
+    import account_security
+
+    rows = []
+    for row in account_security.list_admin_audit():
+        when = account_security.sydney_time(row.get("created_at"))
+        rows.append(
+            "<article class='audit-row' style='background:#fff;border:1px solid #E6E3F0;border-radius:12px;padding:12px;margin:8px 0'>"
+            f"<p style='margin:4px 0;overflow-wrap:anywhere'><strong>Admin</strong> {html.escape(str(row.get('admin_email') or ''))}</p>"
+            f"<p style='margin:4px 0;overflow-wrap:anywhere'><strong>Action</strong> {html.escape(str(row.get('action') or ''))}</p>"
+            f"<p style='margin:4px 0;overflow-wrap:anywhere'><strong>Target</strong> {html.escape(_audit_target(row.get('target')))}</p>"
+            f"<p style='margin:4px 0;overflow-wrap:anywhere'><strong>Time</strong> {html.escape(when)}</p>"
+            "</article>"
+        )
+    body = "<h1>Audit log</h1>" + ("".join(rows) or "<p>No audit rows yet.</p>")
+    return _admin_reset_page("Audit log", body)
 
 
 @app.get("/admin/api/quality/queue")
@@ -996,7 +1202,7 @@ def admin_creators(q: str = "", page: int = Query(1, ge=1), page_size: int = Que
 def admin_creator(creator_id: str, _: str = Depends(require_admin)):
     row = admin_data.creator_detail(creator_id)
     if row is None:
-        raise HTTPException(status_code=404, detail="Creator not found")
+        raise HTTPException(status_code=404, detail="Creatr not found")
     return row
 
 
@@ -1162,6 +1368,9 @@ async def admin_view_shop(shop_id: str, request: Request, admin: str = Depends(r
         raise HTTPException(status_code=404, detail="Shop not found")
     response = _portal_result(request, {"ok": True, "redirect": "/seller"}, "/seller")
     portal.set_role_cookie(response, "seller", admin, shop_id, impersonator=admin)
+    import account_security
+
+    account_security.log_admin_view(admin, f"shop:{shop_id}")
     return response
 
 
@@ -1170,9 +1379,12 @@ async def admin_view_creator(creator_id: str, request: Request, admin: str = Dep
     fields = await _request_fields(request)
     portal.check_login_csrf(str(fields.get("csrf_token") or ""), "admin")
     if services.fetch_creator(creator_id) is None:
-        raise HTTPException(status_code=404, detail="Creator not found")
+        raise HTTPException(status_code=404, detail="Creatr not found")
     response = _portal_result(request, {"ok": True, "redirect": "/creator"}, "/creator")
     portal.set_role_cookie(response, "creator", admin, creator_id, impersonator=admin)
+    import account_security
+
+    account_security.log_admin_view(admin, f"creator:{creator_id}")
     return response
 
 
@@ -1552,7 +1764,7 @@ def listing_studio_download(scene_id: str, request: Request, product: str = ""):
     scene = next((row for row in approved["scenes"] if row["id"] == scene_id), None)
     if scene is None:
         raise HTTPException(status_code=404, detail="That scene is not approved")
-    return Response(str(scene.get("image") or "").encode(), media_type="text/plain")
+    return Response(("AI-generated\n" + str(scene.get("image") or "")).encode(), media_type="text/plain")
 
 
 @app.get("/admin/samples")
@@ -1647,18 +1859,17 @@ async def seller_team_invite(request: Request, _: None = Depends(rate_limit_port
     portal.check_session_csrf(session, str(form.get("csrf_token") or ""))
     import creatr_age
 
-    born, date_error = creatr_age.parse_born(str(form.get("date_of_birth") or ""))
-    if date_error:
-        raise HTTPException(status_code=422, detail=date_error)
-    blocked = creatr_age.check_signup(born=born, attested=str(form.get("age_confirmed") or "") == "yes")
+    blocked = creatr_age.check_signup(attested=str(form.get("age_confirmed") or "") == "yes")
     if blocked:
         raise HTTPException(status_code=422, detail=blocked)
     email = str(form.get("email") or "").strip().lower()
     if "@" not in email:
         raise HTTPException(status_code=422, detail="Enter an email address")
-    if not hasattr(db, "memory_team_invites"):
-        db.memory_team_invites = []
-    db.memory_team_invites.append({"shop_id": session["subject_id"], "email": email, "age_confirmed": True})
+    import account_security
+
+    if not account_security.factor_enabled("seller", session["email"]):
+        raise HTTPException(status_code=403, detail="Turn on an authenticator app before inviting a teammate")
+    account_security.save_team_invite(session["subject_id"], email)
     return RedirectResponse("/seller/profile", status_code=303)
 
 
@@ -1752,12 +1963,22 @@ async def seller_login(request: Request, _: None = Depends(rate_limit_portal)):
     form = await request.form()
     try:
         portal.check_login_csrf(str(form.get("csrf_token") or ""), "seller-login")
-        account = portal.authenticate("seller", str(form.get("email") or ""), str(form.get("password") or ""), client_ip(request))
+        account = portal.authenticate(
+            "seller",
+            str(form.get("email") or ""),
+            str(form.get("password") or ""),
+            client_ip(request),
+            code=str(form.get("code") or ""),
+            user_agent=request.headers.get("user-agent") or "",
+        )
     except HTTPException as exc:
         return portal.login_page("seller", portal.login_message(str(exc.detail)), status=exc.status_code)
     if account is None:
         return portal.login_page("seller", portal.login_message("Invalid email or password"), status=401)
-    response = RedirectResponse("/seller/profile", status_code=303)
+    import account_security
+
+    target = "/seller/security" if not account_security.factor_enabled("seller", account.email) else "/seller/profile"
+    response = RedirectResponse(target, status_code=303)
     portal.set_role_cookie(response, "seller", account.email, account.shop_id)
     return response
 
@@ -1770,6 +1991,228 @@ async def seller_logout(request: Request, _: None = Depends(rate_limit_portal)):
     response = RedirectResponse("/seller", status_code=303)
     portal.clear_role_cookie(response, "seller")
     return response
+
+
+_PORTAL_RESET = "If that email is a Plantr Collab account, a reset link is on its way."
+
+
+def _portal_reset_page(title: str, body: str, status: int = 200) -> HTMLResponse:
+    import brand_ui
+
+    return HTMLResponse(brand_ui.document(title, body), status_code=status)
+
+
+@app.get("/seller/forgot")
+@app.get("/creator/forgot")
+def portal_forgot_page(request: Request):
+    role = "seller" if request.url.path.startswith("/seller") else "creator"
+    token = html.escape(auth.issue_form_token(f"{role}-forgot"))
+    return _portal_reset_page(
+        "Reset password",
+        f"""
+        <h1>Reset password</h1>
+        <form method="post" action="/{role}/forgot">
+          <input type="hidden" name="csrf_token" value="{token}">
+          <label>Email <input name="email" type="email" autocomplete="username" required></label>
+          <button type="submit">Send reset link</button>
+        </form>
+        """,
+    )
+
+
+@app.post("/seller/forgot")
+@app.post("/creator/forgot")
+async def portal_forgot(request: Request):
+    role = "seller" if request.url.path.startswith("/seller") else "creator"
+    form = await request.form()
+    if not auth.form_token_ok(str(form.get("csrf_token") or ""), f"{role}-forgot"):
+        raise HTTPException(status_code=403, detail="CSRF check failed")
+    if not auth.reset_attempt_allowed(client_ip(request)):
+        raise HTTPException(status_code=429, detail="Too many reset attempts. Try again in 15 minutes.", headers={"Retry-After": "900"})
+    email = str(form.get("email") or "").strip().lower()
+    account = portal._find_login(role, email)
+    if account is not None:
+        import secrets as pysecrets
+
+        import emailer
+
+        token = pysecrets.token_urlsafe(32)
+        account_security_mod = __import__("account_security")
+        account_security_mod.store_portal_reset(account, token)
+        base = billing_config.public_base_url(request)
+        emailer.send("password_reset", email, url=f"{base}/{role}/reset/{token}", supplier=role == "seller")
+    return _portal_reset_page("Reset password", f"<h1>Reset password</h1><p>{html.escape(_PORTAL_RESET)}</p>")
+
+
+def _invalid_reset(role: str) -> HTMLResponse:
+    return _portal_reset_page(
+        "Reset password",
+        f"<h1>Reset password</h1><p>That reset link is not valid or has expired.</p><p><a href='/{role}/forgot'>Request a new link</a></p>",
+        status=422,
+    )
+
+
+@app.get("/seller/reset/{token}")
+@app.get("/creator/reset/{token}")
+def portal_reset_page(token: str, request: Request):
+    role = "seller" if request.url.path.startswith("/seller") else "creator"
+    if _account_for_reset(role, token) is None:
+        return _invalid_reset(role)
+    csrf = html.escape(auth.issue_form_token(f"{role}-reset"))
+    return _portal_reset_page(
+        "Choose a new password",
+        f"""
+        <h1>Choose a new password</h1>
+        <form method="post" action="/{role}/reset/{html.escape(token)}">
+          <input type="hidden" name="csrf_token" value="{csrf}">
+          <label>New password <input name="password" type="password" autocomplete="new-password" required></label>
+          <label>Confirm <input name="password_confirm" type="password" autocomplete="new-password" required></label>
+          <button type="submit">Save password</button>
+        </form>
+        """,
+    )
+
+
+@app.post("/seller/reset/{token}")
+@app.post("/creator/reset/{token}")
+async def portal_reset(token: str, request: Request):
+    role = "seller" if request.url.path.startswith("/seller") else "creator"
+    form = await request.form()
+    if not auth.form_token_ok(str(form.get("csrf_token") or ""), f"{role}-reset"):
+        raise HTTPException(status_code=403, detail="CSRF check failed")
+    account = _account_for_reset(role, token)
+    if account is None:
+        return _invalid_reset(role)
+    password = str(form.get("password") or "")
+    if not auth.passwords_match(password, str(form.get("password_confirm") or "")):
+        raise HTTPException(status_code=422, detail="Password confirmation does not match")
+    import account_security
+
+    problem = auth.password_problem(password, account.email, totp_on=account_security.factor_enabled(role, account.email))
+    if problem:
+        return _portal_reset_page(
+            "Choose a new password",
+            f"<h1>Choose a new password</h1><p class='error' role='alert'>{html.escape(problem)}</p>",
+            status=422,
+        )
+    account_security.finish_portal_reset(account, password)
+    return RedirectResponse(f"/{role}", status_code=303)
+
+
+def _account_for_reset(role: str, token: str):
+    import account_security
+
+    for account in portal._accounts_for_role(role):
+        if account_security.portal_reset_ok(account, token):
+            return account
+    return None
+
+
+@app.get("/seller/security")
+@app.get("/creator/security")
+def security_page(request: Request):
+    role = "seller" if request.url.path.startswith("/seller") else "creator"
+    session = portal.seller_context(request) if role == "seller" else portal.creator_context(request)
+    if session is None:
+        if "text/html" in request.headers.get("accept", ""):
+            return RedirectResponse("/seller" if role == "seller" else "/creator", status_code=303)
+        raise HTTPException(status_code=401, detail="Sign in required")
+    import account_security
+
+    token = html.escape(session["csrf"])
+    required = "Required for supplier accounts." if role == "seller" else "Optional. Required before you change payout details."
+    enabled = account_security.factor_enabled(role, session["email"])
+    state = "On" if enabled else "Off"
+    body = f"""
+    <h1>Authenticator app</h1>
+    <p>{required} No SMS. Passkeys are not available yet.</p>
+    <p>Status: {state}</p>
+    <form method="post" action="/{role}/security/start">
+      <input type="hidden" name="csrf_token" value="{token}">
+      <label>Current code, if an authenticator is already on <input name="code" inputmode="numeric" autocomplete="one-time-code"></label>
+      <button type="submit">Set up authenticator</button>
+    </form>
+    """
+    renderer = portal.render_seller if role == "seller" else portal.render_creator
+    return renderer(session, "security", base_url=billing_config.public_base_url(request), security_html=body)
+
+
+@app.post("/seller/security/start")
+@app.post("/creator/security/start")
+async def security_start(request: Request):
+    role = "seller" if request.url.path.startswith("/seller") else "creator"
+    session = portal.require_seller(request) if role == "seller" else portal.require_creator(request)
+    form = await request.form()
+    portal.check_session_csrf(session, str(form.get("csrf_token") or ""))
+    import account_security
+
+    try:
+        started = account_security.begin_enrolment(role, session["email"], str(form.get("code") or ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if started.get("changed"):
+        import emailer
+
+        emailer.send(
+            "authenticator_changed",
+            session["email"],
+            detail="Your authenticator app was reset. Finish setup to turn it on again.",
+            url=f"{billing_config.public_base_url(request)}/{role}/security",
+            supplier=role == "seller",
+        )
+    token = html.escape(session["csrf"])
+    body = f"""
+    <h1>Authenticator app</h1>
+    <p>Enter this key in your authenticator app.</p>
+    <p id="totp-secret">{html.escape(started['secret'])}</p>
+    <form method="post" action="/{role}/security/confirm">
+      <input type="hidden" name="csrf_token" value="{token}">
+      <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+      <button type="submit">Confirm authenticator</button>
+    </form>
+    """
+    renderer = portal.render_seller if role == "seller" else portal.render_creator
+    return renderer(session, "security", base_url=billing_config.public_base_url(request), security_html=body)
+
+
+@app.post("/seller/security/confirm")
+@app.post("/creator/security/confirm")
+async def security_confirm(request: Request):
+    role = "seller" if request.url.path.startswith("/seller") else "creator"
+    session = portal.require_seller(request) if role == "seller" else portal.require_creator(request)
+    form = await request.form()
+    portal.check_session_csrf(session, str(form.get("csrf_token") or ""))
+    import account_security
+
+    try:
+        codes = account_security.confirm_factor(role, session["email"], str(form.get("code") or ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    import emailer
+
+    emailer.send(
+        "authenticator_changed",
+        session["email"],
+        detail="Your authenticator app is now on.",
+        url=f"{billing_config.public_base_url(request)}/{role}/security",
+        supplier=role == "seller",
+    )
+    listed = "".join(f"<li>{html.escape(code)}</li>" for code in codes)
+    body = f"<h1>Recovery codes</h1><p>Save these. Each works once.</p><ul>{listed}</ul>"
+    renderer = portal.render_seller if role == "seller" else portal.render_creator
+    return renderer(session, "security", base_url=billing_config.public_base_url(request), security_html=body)
+
+
+@app.post("/creator/payout")
+async def creator_payout(request: Request):
+    session = portal.require_creator(request)
+    form = await request.form()
+    portal.check_session_csrf(session, str(form.get("csrf_token") or ""))
+    import account_security
+
+    if not account_security.factor_enabled("creator", session["email"]):
+        raise HTTPException(status_code=403, detail="Turn on an authenticator app before changing payout details")
+    return RedirectResponse("/creator/profile", status_code=303)
 
 
 @app.get("/creator")
@@ -2024,7 +2467,14 @@ async def creator_login(request: Request, _: None = Depends(rate_limit_portal)):
     form = await request.form()
     try:
         portal.check_login_csrf(str(form.get("csrf_token") or ""), "creator-login")
-        account = portal.authenticate("creator", str(form.get("email") or ""), str(form.get("password") or ""), client_ip(request))
+        account = portal.authenticate(
+            "creator",
+            str(form.get("email") or ""),
+            str(form.get("password") or ""),
+            client_ip(request),
+            code=str(form.get("code") or ""),
+            user_agent=request.headers.get("user-agent") or "",
+        )
     except HTTPException as exc:
         return portal.login_page("creator", portal.login_message(str(exc.detail)), status=exc.status_code)
     if account is None:
@@ -2195,7 +2645,7 @@ def get_shop(shop_id: str, _: None = Depends(guard_request)):
 def get_creator(creator_id: str, _: None = Depends(guard_request)):
     creator = services.fetch_creator(creator_id)
     if creator is None:
-        raise HTTPException(status_code=404, detail="Creator not found")
+        raise HTTPException(status_code=404, detail="Creatr not found")
     return creator
 
 
@@ -2315,24 +2765,35 @@ def match(body: MatchIn, _: None = Depends(guard_request)):
     return outcome
 
 
-@app.post("/onboard-influencer")
-def onboard_influencer(influencer: InfluencerIn, _: None = Depends(rate_limit_public)):
+def require_enrolled_admin(request: Request) -> str:
+    """Admin session only. Checked before the request body is read."""
+    import account_security
+
+    email = auth.session_email(request)
+    if not email:
+        raise HTTPException(status_code=401, detail="Admin session required")
+    if not _admin_available():
+        raise HTTPException(status_code=503, detail="Admin area is disabled")
+    account_security.reject_unenrolled_admin(request)
+    return email
+
+
+@app.post("/onboard-influencer", dependencies=[Depends(require_enrolled_admin)])
+def onboard_influencer(influencer: InfluencerIn, request: Request):
     if influencer.email or influencer.password:
-        if not influencer.email or not influencer.password or len(influencer.password) < portal.MIN_PASSWORD:
+        problem = auth.password_problem(influencer.password, influencer.email or "")
+        if not influencer.email or not influencer.password or problem:
             raise HTTPException(
                 status_code=422,
-                detail="Creator login needs an email and a password of at least 12 characters",
+                detail=problem or "Creatr login needs an email and a password of at least 15 characters",
             )
         import creatr_age
 
-        born, date_error = creatr_age.parse_born(influencer.date_of_birth or "")
-        if date_error:
-            raise HTTPException(status_code=422, detail=date_error)
-        blocked = creatr_age.check_signup(born=born, attested=bool(influencer.age_confirmed))
+        blocked = creatr_age.check_signup(attested=bool(influencer.age_confirmed))
         if blocked:
             raise HTTPException(status_code=422, detail=blocked)
         if not influencer.invite_code or not _invite_ok(influencer.invite_code):
-            raise HTTPException(status_code=422, detail="Creator membership is invite-only")
+            raise HTTPException(status_code=422, detail="Creatr membership is invite-only")
     influencer_id = str(uuid.uuid4())
     record = public_profile(influencer, influencer_id)
     services.persist_creator(record)

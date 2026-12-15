@@ -177,6 +177,7 @@ def test_join_copies_the_application_onto_the_shop(monkeypatch):
             "date_of_birth": "1990-01-01",
             "terms_accepted": "yes",
             "pilot_terms_accepted": "yes",
+            "authority_confirmed": "yes",
         },
         follow_redirects=False,
     )

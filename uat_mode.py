@@ -477,11 +477,11 @@ def invite_by_code(code: str, role: str) -> dict | None:
             expires = row.expires_at
             if expires.tzinfo is None:
                 expires = expires.replace(tzinfo=timezone.utc)
-            if expires < now:
+            if expires < now or row.activated_at:
                 return None
             return _invite_view(row)
     for row in _invite_rows():
-        if row["id"] == code and row["role"] == role and row["expires_at"] >= now:
+        if row["id"] == code and row["role"] == role and row["expires_at"] >= now and not row.get("activated_at"):
             return row
     return None
 
@@ -808,7 +808,23 @@ def activate_invite(token: str, *, born, attested: bool, password: str, role: st
         shop_id=ids["shop_id"] if opened_role == "seller" else None,
         creator_id=ids["creator_id"] if opened_role == "creator" else None,
     )
+    if role:
+        _mark_invite_used(token)
     return {"role": opened_role, "email": opened_email, "subject_id": subject}
+
+
+def _mark_invite_used(code: str) -> None:
+    now = datetime.now(timezone.utc)
+    if db.configured():
+        from models import UatInvite
+
+        with db.session_scope() as session:
+            row = session.get(UatInvite, code)
+            if row is not None:
+                row.activated_at = now
+    for row in _invite_rows():
+        if row.get("id") == code:
+            row["activated_at"] = now
 
 
 def simulate_sale(code: str = "UAT") -> dict:

@@ -1,4 +1,4 @@
-"""Every account holder must be 18 or over, with a date of birth and a confirmation."""
+"""The 18 or over tick is required. A date of birth is not collected."""
 
 from datetime import date
 
@@ -11,16 +11,15 @@ import pilots
 import uat_mode
 
 
-def test_rule_requires_both_and_blocks_under_18():
-    assert "All users must be 18 or over" in creatr_age.RULE
-    missing = creatr_age.check_signup(born=None, attested=True)
-    assert missing.startswith("All users must be 18 or over")
-    young = creatr_age.check_signup(born=date(2015, 1, 1), attested=True, on=date(2026, 11, 23))
-    assert young == "All users must be 18 or over."
-    assert creatr_age.check_signup(born=date(1990, 5, 2), attested=True, on=date(2026, 11, 23)) == ""
+def test_rule_is_the_tick_and_ignores_a_date_of_birth():
+    assert creatr_age.RULE == "All users must be 18 or over."
+    missing = creatr_age.check_signup(born=date(1990, 5, 2), attested=False)
+    assert missing == "All users must be 18 or over."
+    assert creatr_age.check_signup(born=date(2015, 1, 1), attested=True) == ""
+    assert creatr_age.check_signup(attested=True) == ""
 
 
-def test_supplier_application_blocks_under_18():
+def test_supplier_application_blocks_an_unticked_age_box():
     with pytest.raises(HTTPException) as caught:
         pilots.apply(
             "seller_pilot",
@@ -29,8 +28,7 @@ def test_supplier_application_blocks_under_18():
             role="seller",
             categories="home",
             contact="https://example.com",
-            age_confirmed=True,
-            date_of_birth=date(2010, 6, 1),
+            age_confirmed=False,
             touch_state=None,
             consent=False,
             event_id="age",
@@ -42,16 +40,15 @@ def test_supplier_application_blocks_under_18():
     assert caught.value.detail == "All users must be 18 or over."
 
 
-def test_uat_invite_blocks_under_18(monkeypatch):
+def test_uat_invite_blocks_when_the_age_box_is_unticked(monkeypatch):
     monkeypatch.setenv("UAT_MODE", "1")
     monkeypatch.setenv("SESSION_SECRET", "test-session-secret")
     uat_mode.create_set("partner@example.com")
-    assert db.memory_emails == [] or all(row["template_key"] != "uat_invite" for row in db.memory_emails)
     token = __import__("auth").issue_form_token("uat-set:seller:partner@example.com")
     with pytest.raises(ValueError) as caught:
-        uat_mode.activate_invite(token, born=date(2012, 1, 1), attested=True, password="a-long-password-1")
+        uat_mode.activate_invite(token, born=None, attested=False, password="a-long-password-1")
     assert "All users must be 18 or over" in str(caught.value)
-    uat_mode.activate_invite(token, born=date(1992, 4, 4), attested=True, password="a-long-password-1")
+    uat_mode.activate_invite(token, born=None, attested=True, password="a-long-password-1")
     roles = {row.role for row in db.memory_portal_accounts if row.email == "partner@example.com"}
     assert "seller" in roles
 

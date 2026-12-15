@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.29.0
+
+Security and privacy. Stripe stays sandbox only. This does not merge. Passkeys wait for a later batch.
+
+- The date-of-birth field is gone. Sign-up uses a separate tick, "I confirm I'm 18 or over", stored as age_confirmed and age_confirmed_at. Supplier forms also keep a separate team 18+ tick and the terms tick. Staging never had a date-of-birth column; the migration still drops one if it appears.
+- Passwords are Argon2id. Password-only sign-in needs 15 characters, or 8 when an authenticator app is on, up to 128, including spaces. Breached passwords are blocked with the Have I Been Pwned range API, which fails open. Plantr, Collab, and the email name are blocked. Old hashes rehash on login.
+- Sign-in failures are limited per account in the database as well as per IP. Reset links for suppliers and Creatrs work once, expire in 30 minutes, are rate-limited, and end existing sessions. A new device sends an email. Sessions last 12 hours.
+- An authenticator app is required for supplier accounts, seller teammates, and admins, and before a Creatr changes payout details. Recovery codes are included. There is no SMS.
+- Sales CSV storage keeps only the order id, date, product or SKU, quantity, amount, code or link, and currency. Sample addresses have a privacy notice, are cleared when declined, cancelled, or unused for 30 days, and each view is logged. The cookie banner no longer names Meta or TikTok, and /cookies is a draft page. The pilot supplier cap is 30. Admin view-as is in the audit log. Listing Studio scenes say AI-generated. Team invites are stored in the database. / is a branded page for signed-out visitors and sends signed-in people home; /health is the JSON status. The privacy contact is privacy@plantr-collab.com.
+
 ## 0.28.0
 
 TikTok Shop is not open in Australia, so public copy leads with hand-picked matches and the supplier's own store. Stripe stays sandbox only. This does not merge.

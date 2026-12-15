@@ -10,7 +10,7 @@ import html
 
 APPROVED = True
 
-CORE_HEADLINE = "Sell more. Earn more. Matched with care."
+CORE_HEADLINE = "Matched with care."
 CORE_BODY = (
     "An invite-only marketplace connecting carefully selected Creatrs and suppliers. "
     "Creatrs earn commission on the sales they drive; suppliers sell through Creatrs who fit "
@@ -41,7 +41,7 @@ SUPPLIER_PAGE = {
     "path": "/pilot-sellers",
     "role": "seller",
     "cohort": "seller_pilot",
-    "headline": "Sell more through the right Creatrs.",
+    "headline": "Hand-picked Creatrs. Your store, your customer. No cut of your sales.",
     "subhead": "Carefully selected, then matched.",
     "support": "Your store, your customer. Creatrs share a link or code that sends buyers to your own site, from any app.",
     "subline": "Find, agree and manage every collab in one place. No cut of your sales.",
@@ -52,7 +52,7 @@ SUPPLIER_PAGE = {
         "Headlinr means 40+ confirmed sales in the last 3 months.",
         "Add a card at sign-up. There is no charge before 20 January 2027. We send reminders, and you can cancel any time.",
         "No product cap in the pilot.",
-        "You set the commission and pay it only on tracked sales, settled directly. TikTok Shop and Shopify Collabs settlement: Coming soon.",
+        "You set the commission and pay it only on confirmed sales, settled directly.",
         "Growth is at no charge from 20 November 2026 until 20 January 2027 unless cancelled, then A$39.50 a month ex GST for 3 months, then A$79 a month ex GST.",
         "Starter is A$29 a month ex GST. Growth is A$79 ex GST. Scale is A$229 ex GST.",
     ),
@@ -124,18 +124,15 @@ def landing_html(kind: str, *, token: str = "", thanks: str = "", event_id: str 
     operator = billing_config.operator_legal_name()
     if spec["role"] == "creator":
         panel = legal.CREATOR_PANEL
-        role_fields = (
-            "<label>Date of birth <input name='date_of_birth' type='date' required autocomplete='bday'></label>"
-            + legal.checkbox("age_confirmed", legal.CREATOR_AGE, required=True)
-        )
+        role_fields = legal.checkbox("age_confirmed", legal.AGE_TICK, required=True)
         paid = legal.checkbox("paid_service_confirmed", legal.CREATOR_APPLY, required=True)
     else:
         panel = legal.SELLER_PANEL
         role_fields = (
             "<label>Business name <input name='business_name' autocomplete='organization' required></label>"
             "<label>ABN (optional, 11 digits) <input name='abn' inputmode='numeric' pattern='[0-9 ]{11,14}'></label>"
-            + "<label>Date of birth <input name='date_of_birth' type='date' required autocomplete='bday'></label>"
-            + legal.checkbox("age_confirmed", legal.SELLER_AUTHORITY, required=True)
+            + legal.checkbox("age_confirmed", legal.AGE_TICK, required=True)
+            + legal.checkbox("authority_confirmed", legal.TEAM_TICK, required=True)
         )
         paid = legal.checkbox("paid_service_confirmed", legal.SELLER_APPLY, required=True)
     email_box = legal.checkbox("email_consent", legal.EMAIL_CONSENT, required=False)
@@ -149,6 +146,7 @@ def landing_html(kind: str, *, token: str = "", thanks: str = "", event_id: str 
       <label>Email <input name="email" type="email" autocomplete="email" required></label>
       <label>Categories <input name="categories" placeholder="home, beauty"></label>
       <label>Social handle or website <input name="contact" autocomplete="url"></label>
+      <p>All users must be 18 or over.</p>
       {role_fields}
       <p class='panel'>{html.escape(panel)}</p>
       {paid}
@@ -207,6 +205,7 @@ def privacy_html() -> str:
     <p class="banner">{html.escape(PRIVACY['notice'])}</p>
     <h1>{html.escape(PRIVACY['title'])}</h1>
     <p>{html.escape(PRIVACY['body'])}</p>
+    <p>Privacy contact: <a href="mailto:privacy@plantr-collab.com">privacy@plantr-collab.com</a></p>
     """
     return brand_ui.document(PRIVACY["title"], body)
 
@@ -215,11 +214,10 @@ def consent_banner() -> str:
     return (
         "<div class='consent'>"
         "<p>We use essential cookies to run this site. With your permission, we also use marketing cookies "
-        "and share limited data (including hashed email and phone, and ad click IDs) with Meta and TikTok "
         "to measure our ads.</p>"
         "<button type='button' id='consent-yes'>Allow marketing cookies</button> "
         "<button type='button' id='consent-no'>Essential only</button> "
-        "Cookie and Tracking Notice"
+        "<a href='/cookies'>Cookie and Tracking Notice</a>"
         "</div>"
         "<script>"
         "function plantrConsent(allowed){"

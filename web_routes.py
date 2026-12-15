@@ -19,6 +19,25 @@ import touch
 import tracking
 
 
+def _survey_access(request: Request):
+    """The pilot check-in is only for a signed-in supplier who has finished authenticator setup."""
+    import account_security
+
+    seller = portal.seller_context(request)
+    creator = portal.creator_context(request)
+    if creator and seller is None:
+        raise HTTPException(status_code=403, detail="The pilot check-in is for suppliers.")
+    if seller is None or seller.get("role") != "seller":
+        if "text/html" in request.headers.get("accept", ""):
+            return RedirectResponse("/seller", status_code=303)
+        raise HTTPException(status_code=401, detail="Supplier sign-in required")
+    if account_security.setup_required("seller", str(seller.get("email") or "")):
+        if "text/html" in request.headers.get("accept", ""):
+            return RedirectResponse("/seller/security", status_code=303)
+        raise HTTPException(status_code=403, detail="Turn on an authenticator app before continuing.")
+    return None
+
+
 def _draft_reader(request: Request) -> bool:
     import db
     import uat_mode
@@ -64,15 +83,14 @@ def register(app) -> None:
         if not billing_config.operator_legal_name():
             return HTMLResponse(_shell(f"<h1>You're invited.</h1><p>{legal.OPENING_SOON}</p>"))
         token = auth.issue_form_token("join")
-        dob = "<label>Date of birth <input name='date_of_birth' type='date' required autocomplete='bday'></label>"
+        age = legal.checkbox("age_confirmed", legal.AGE_TICK, required=True)
         if opened["role"] == "creator":
-            age = dob + legal.checkbox("age_confirmed", legal.CREATOR_AGE, required=True)
             boxes = legal.checkbox("terms_accepted", legal.CREATOR_JOIN_TERMS, required=True) + legal.checkbox(
                 "pilot_terms_accepted", legal.CREATOR_JOIN_PILOT, required=True
             )
             panel = legal.CREATOR_PANEL
         else:
-            age = dob + legal.checkbox("age_confirmed", legal.SELLER_AUTHORITY, required=True)
+            age += legal.checkbox("authority_confirmed", legal.TEAM_TICK, required=True)
             boxes = legal.checkbox("terms_accepted", legal.SELLER_JOIN_TERMS, required=True) + legal.checkbox(
                 "pilot_terms_accepted", legal.SELLER_JOIN_PILOT, required=True
             )
@@ -121,9 +139,6 @@ def register(app) -> None:
             raise HTTPException(status_code=503, detail=legal.OPENING_SOON)
         import creatr_age
 
-        born, date_error = creatr_age.parse_born(str(form.get("date_of_birth") or ""))
-        if date_error:
-            raise HTTPException(status_code=422, detail=date_error)
         result = pilots.join_with_invite(
             code,
             name=str(form.get("name") or ""),
@@ -131,12 +146,12 @@ def register(app) -> None:
             password=str(form.get("password") or ""),
             categories=str(form.get("categories") or ""),
             age_confirmed=str(form.get("age_confirmed") or "") == "yes",
-            date_of_birth=born,
             touch_state=request.scope.get("plantr_touch"),
             consent=tracking.consent_from_scope(request.scope),
             terms_accepted=str(form.get("terms_accepted") or "") == "yes",
             pilot_terms_accepted=str(form.get("pilot_terms_accepted") or "") == "yes",
             email_consent=str(form.get("email_consent") or "") == "yes",
+            authority_confirmed=str(form.get("authority_confirmed") or "") == "yes",
             ip=request.client.host if request.client else None,
             user_agent=request.headers.get("user-agent"),
         )
@@ -152,8 +167,14 @@ def register(app) -> None:
             return HTMLResponse(legal.legal_page("privacy"))
         import site_copy as copy
 
-        body = f"<p class='banner'>DRAFT — NEEDS LEGAL REVIEW (NOT BINDING)</p><h1>Privacy</h1><p>{html.escape(copy.PRIVACY['body'])}</p><p>[PRIVACY POLICY PENDING LEGAL REVIEW]</p>"
+        body = f"<p class='banner'>DRAFT — NEEDS LEGAL REVIEW (NOT BINDING)</p><h1>Privacy</h1><p>{html.escape(copy.PRIVACY['body'])}</p><p>Privacy contact: <a href=\"mailto:privacy@plantr-collab.com\">privacy@plantr-collab.com</a></p><p>[PRIVACY POLICY PENDING LEGAL REVIEW]</p>"
         return HTMLResponse(__import__("brand_ui").document("Privacy", body))
+
+    @app.get("/cookies")
+    def cookies_page(request: Request):
+        import legal
+
+        return HTMLResponse(legal.legal_page("cookies", privileged=_draft_reader(request)))
 
     @app.get("/terms/{slug}")
     def terms_page(slug: str, request: Request):
@@ -310,6 +331,9 @@ def register(app) -> None:
 
     @app.get("/pilot/survey")
     def pilot_survey_page(request: Request):
+        blocked = _survey_access(request)
+        if blocked is not None:
+            return blocked
         import brand_ui
 
         body = """
@@ -340,8 +364,11 @@ def register(app) -> None:
 
     @app.post("/pilot/survey")
     async def pilot_survey_save(request: Request):
+        blocked = _survey_access(request)
+        if blocked is not None:
+            return blocked
         form = await request.form()
-        session = portal.seller_context(request) or portal.creator_context(request)
+        session = portal.seller_context(request)
         role = "seller" if session and session.get("role") == "seller" else "creator"
         subject = session.get("subject_id") if session else None
         email = session.get("email") if session else None
@@ -488,9 +515,6 @@ async def _apply(request: Request, slug: str):
         return HTMLResponse(site_copy.landing_html(kind, thanks=legal.OPENING_SOON), status_code=503)
     import creatr_age
 
-    born, date_error = creatr_age.parse_born(str(form.get("date_of_birth") or ""))
-    if date_error:
-        raise HTTPException(status_code=422, detail=date_error)
     age_yes = str(form.get("age_confirmed") or "") == "yes"
     result = pilots.apply(
         slug,
@@ -500,14 +524,13 @@ async def _apply(request: Request, slug: str):
         categories=str(form.get("categories") or ""),
         contact=str(form.get("contact") or ""),
         age_confirmed=age_yes,
-        date_of_birth=born,
         touch_state=request.scope.get("plantr_touch"),
         consent=tracking.consent_from_scope(request.scope),
         event_id=str(form.get("event_id") or ""),
         ip=request.client.host if request.client else None,
         user_agent=request.headers.get("user-agent"),
         paid_service_confirmed=str(form.get("paid_service_confirmed") or "") == "yes",
-        authority_confirmed=str(form.get("authority_confirmed") or "") == "yes" or (kind == "seller" and age_yes),
+        authority_confirmed=str(form.get("authority_confirmed") or "") == "yes",
         email_consent=str(form.get("email_consent") or "") == "yes",
         business_name=str(form.get("business_name") or ""),
         abn=str(form.get("abn") or ""),

@@ -20,8 +20,8 @@ def _forgot(monkeypatch, email):
 
 
 def _reset_url():
-    body = db.memory_emails[-1]["body"]
-    return body.split(" ", 5)[-1].split(". This link")[0].strip()
+    body = db.memory_emails[-1]["body"].strip()
+    return body.splitlines()[-1].strip()
 
 
 def test_sign_in_links_to_reset_and_uat(monkeypatch):

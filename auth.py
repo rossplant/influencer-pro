@@ -66,26 +66,33 @@ def admin_enabled(*, user_exists: bool) -> bool:
 
 
 def hash_password(password: str) -> str:
-    salt = os.urandom(16)
-    digest = hashlib.scrypt(
-        password.encode("utf-8"),
-        salt=salt,
-        n=SCRYPT_N,
-        r=SCRYPT_R,
-        p=SCRYPT_P,
-        dklen=SCRYPT_DKLEN,
-    )
-    return "scrypt${n}${r}${p}${salt}${digest}".format(
-        n=SCRYPT_N.bit_length() - 1,
-        r=SCRYPT_R,
-        p=SCRYPT_P,
-        salt=salt.hex(),
-        digest=digest.hex(),
-    )
+    """Argon2id at the OWASP minimum. Older scrypt hashes still verify, then rehash on login."""
+    from argon2 import PasswordHasher
+
+    hasher = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1, hash_len=32, salt_len=16)
+    return hasher.hash(password)
+
+
+def needs_rehash(stored: str) -> bool:
+    if not stored or not stored.startswith("$argon2"):
+        return True
+    from argon2 import PasswordHasher
+
+    return PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1, hash_len=32, salt_len=16).check_needs_rehash(stored)
 
 
 def verify_password(password: str, stored: str) -> bool:
-    """Constant-time check of a scrypt or bcrypt hash. A bad hash returns False."""
+    """Constant-time check of an Argon2id, scrypt, or bcrypt hash. A bad hash returns False."""
+    if stored.startswith("$argon2"):
+        from argon2 import PasswordHasher
+        from argon2.exceptions import VerificationError
+
+        try:
+            return bool(PasswordHasher().verify(stored, password))
+        except VerificationError:
+            return False
+        except Exception:
+            return False
     if stored.startswith(("$2a$", "$2b$", "$2y$")):
         return _verify_bcrypt(password, stored)
     return _verify_scrypt(password, stored)
@@ -185,13 +192,14 @@ def form_token_ok(token: str, purpose: str) -> bool:
     return True
 
 
-def issue_role_session(role: str, email: str, subject_id: str, impersonator: Optional[str] = None) -> tuple[str, str]:
+def issue_role_session(role: str, email: str, subject_id: str, impersonator: Optional[str] = None, epoch: int = 0) -> tuple[str, str]:
     csrf = secrets.token_urlsafe(24)
     payload = {
         "role": role,
         "email": email.strip().lower(),
         "subject_id": subject_id,
         "csrf": csrf,
+        "epoch": int(epoch or 0),
         "exp": int(time.time()) + SESSION_SECONDS,
     }
     if impersonator:
@@ -206,7 +214,18 @@ def read_role_session(request: Request, cookie_name: str) -> Optional[dict]:
         return None
     if not payload.get("subject_id") or not payload.get("csrf"):
         return None
+    checker = _epoch_checker
+    if checker is not None and not checker(payload):
+        return None
     return payload
+
+
+_epoch_checker = None
+
+
+def set_epoch_checker(fn) -> None:
+    global _epoch_checker
+    _epoch_checker = fn
 
 
 def csrf_matches(session: dict, provided: str) -> bool:
@@ -337,3 +356,123 @@ def _verify_bcrypt(password: str, stored: str) -> bool:
         return bool(bcrypt.checkpw(password.encode("utf-8"), stored.encode("utf-8")))
     except (ValueError, TypeError):
         return False
+
+
+def password_problem(password: str, email: str = "", *, totp_on: bool = False) -> str:
+    """Length, context words, and the Have I Been Pwned range check. No character mix."""
+    minimum = 8 if totp_on else 15
+    if len(password or "") < minimum:
+        return f"Use at least {minimum} characters"
+    if len(password) > 128:
+        return "Use at most 128 characters"
+    lowered = password.lower()
+    local = ""
+    if "@" in (email or ""):
+        local = email.split("@", 1)[0].strip().lower()
+    blocked = ["plantr", "collab"]
+    if len(local) >= 3:
+        blocked.append(local)
+    if any(word and word in lowered for word in blocked):
+        return "Choose a password that does not include your email or the words Plantr or Collab"
+    if password_breached(password):
+        return "This password has appeared in a data breach. Choose a different one."
+    return ""
+
+
+def password_breached(password: str) -> bool:
+    """k-anonymity range lookup. Unreachable checks fail open and log one line."""
+    if os.getenv("HIBP_CHECK", "on").strip().lower() in {"0", "off", "false", "no"}:
+        return False
+    import logging
+    import urllib.error
+    import urllib.request
+
+    digest = hashlib.sha1(password.encode("utf-8")).hexdigest().upper()
+    prefix, suffix = digest[:5], digest[5:]
+    request = urllib.request.Request(
+        f"https://api.pwnedpasswords.com/range/{prefix}",
+        headers={"Add-Padding": "true", "User-Agent": "PlantrCollab-password-check"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            body = response.read().decode("utf-8", errors="replace")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        logging.getLogger("plantr.passwords").warning("HIBP range check unreachable; allowing the password")
+        return False
+    for line in body.splitlines():
+        part, _, count = line.partition(":")
+        if part.strip().upper() == suffix and int(count.strip() or "0") > 0:
+            return True
+    return False
+
+
+def _throttles() -> dict:
+    import db
+
+    if not hasattr(db, "memory_throttles"):
+        db.memory_throttles = {}
+    return db.memory_throttles
+
+
+def account_locked(key: str, *, now=None) -> bool:
+    from datetime import datetime, timezone
+
+    moment = now or datetime.now(timezone.utc)
+    row = _throttle_row(key)
+    until = row.get("locked_until")
+    if until is None:
+        return False
+    if getattr(until, "tzinfo", None) is None:
+        until = until.replace(tzinfo=timezone.utc)
+    return moment < until
+
+
+def note_failure(key: str, *, now=None) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    moment = now or datetime.now(timezone.utc)
+    row = _throttle_row(key)
+    failures = int(row.get("failures") or 0) + 1
+    locked = None
+    if failures >= 8:
+        locked = moment + timedelta(minutes=15)
+    elif failures >= 5:
+        locked = moment + timedelta(minutes=failures - 4)
+    _save_throttle(key, failures, locked)
+
+
+def clear_failures(key: str) -> None:
+    _save_throttle(key, 0, None)
+
+
+def _throttle_row(key: str) -> dict:
+    import db
+
+    if db.configured():
+        from sqlalchemy import select
+
+        from models import LoginThrottle
+
+        with db.session_scope() as session:
+            row = session.scalar(select(LoginThrottle).where(LoginThrottle.account_key == key))
+            if row is None:
+                return {"failures": 0, "locked_until": None}
+            return {"failures": row.failures, "locked_until": row.locked_until}
+    return dict(_throttles().get(key) or {"failures": 0, "locked_until": None})
+
+
+def _save_throttle(key: str, failures: int, locked_until) -> None:
+    import db
+
+    if db.configured():
+        from models import LoginThrottle
+
+        with db.session_scope() as session:
+            row = session.get(LoginThrottle, key)
+            if row is None:
+                session.add(LoginThrottle(account_key=key, failures=failures, locked_until=locked_until))
+            else:
+                row.failures = failures
+                row.locked_until = locked_until
+        return
+    _throttles()[key] = {"failures": failures, "locked_until": locked_until}

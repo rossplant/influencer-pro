@@ -116,6 +116,11 @@ memory_uat_ids: dict = {}
 memory_uat_by_email: dict = {}
 memory_uat_invites: list = []
 memory_invite_opt_outs: set = set()
+memory_team_invites: list = []
+memory_address_views: list = []
+memory_admin_audit: list = []
+memory_factors: list = []
+memory_throttles: dict = {}
 
 
 def configured() -> bool:
@@ -177,6 +182,11 @@ def reset_memory() -> None:
     memory_uat_by_email.clear()
     memory_uat_invites.clear()
     memory_invite_opt_outs.clear()
+    memory_team_invites.clear()
+    memory_address_views.clear()
+    memory_admin_audit.clear()
+    memory_factors.clear()
+    memory_throttles.clear()
 
 
 def close() -> None:

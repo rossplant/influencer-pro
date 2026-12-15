@@ -205,7 +205,7 @@ def score_creator(
 def _exclusions(product: dict, creator: dict, creator_id: str, blocked: set[str]) -> list[str]:
     reasons = []
     if creator_id and creator_id in blocked:
-        reasons.append("Shop blocked this creator.")
+        reasons.append("Shop blocked this Creatr.")
     categories = {_norm(product.get("category")), _norm(product.get("subcategory"))} - {""}
     excluded_categories = {_norm(item) for item in creator.get("excluded_categories") or []}
     hit = categories & excluded_categories

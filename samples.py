@@ -68,19 +68,36 @@ def reminder_kind(row: dict, *, now=None) -> str:
     return ""
 
 
-def address_for(row: dict, *, viewer: str, now=None) -> str:
+def _clear_address(row: dict) -> None:
+    row["address_line"] = ""
+    row["suburb"] = ""
+    row["region"] = ""
+    row["postcode"] = ""
+    row["address_redacted"] = True
+
+
+def address_for(row: dict, *, viewer: str, now=None, who: str = "") -> str:
     """Suppliers see the address only after approval, and not 30 days after delivery."""
     if viewer != "supplier":
         if row.get("address_redacted"):
-            return ""
-        return _format_address(row)
-    status = effective_status(row, now=now)
-    if status not in ADDRESS_VISIBLE or row.get("address_redacted"):
-        return ""
-    delivered = row.get("delivered_at")
-    if delivered and _now(now) >= _now(delivered) + timedelta(days=30):
-        return ""
-    return _format_address(row)
+            text = ""
+        else:
+            text = _format_address(row)
+    else:
+        status = effective_status(row, now=now)
+        if status not in ADDRESS_VISIBLE or row.get("address_redacted"):
+            text = ""
+        else:
+            delivered = row.get("delivered_at")
+            if delivered and _now(now) >= _now(delivered) + timedelta(days=30):
+                text = ""
+            else:
+                text = _format_address(row)
+    if text:
+        import account_security
+
+        account_security.log_address_view(str(row.get("id") or ""), who or viewer)
+    return text
 
 
 def _format_address(row: dict) -> str:
@@ -183,6 +200,23 @@ def decide(sample_id: str, shop_id: str, *, approved: bool, reason: str = "") ->
         raise HTTPException(status_code=404, detail="Sample request not found")
     row["status"] = "approved" if approved else "declined"
     row["decline_reason"] = "" if approved else (reason or "").strip()
+    if not approved:
+        _clear_address(row)
+    _update(row)
+    return row
+
+
+def cancel(sample_id: str, *, shop_id: str = "", creator_id: str = "") -> dict:
+    row = _get(sample_id)
+    if shop_id and row["shop_id"] != shop_id:
+        raise HTTPException(status_code=404, detail="Sample request not found")
+    if creator_id and row["creator_id"] != creator_id:
+        raise HTTPException(status_code=404, detail="Sample request not found")
+    if row["status"] not in {"requested", "approved"}:
+        raise HTTPException(status_code=422, detail="This sample can no longer be cancelled.")
+    row["status"] = "declined"
+    row["decline_reason"] = "cancelled"
+    _clear_address(row)
     _update(row)
     return row
 
@@ -239,11 +273,12 @@ def refresh(row: dict, *, now=None, email: str = "") -> dict:
         row["status"] = "overdue"
     delivered = row.get("delivered_at")
     if delivered and not row.get("address_redacted") and now >= _now(delivered) + timedelta(days=30):
-        row["address_line"] = ""
-        row["suburb"] = ""
-        row["region"] = ""
-        row["postcode"] = ""
-        row["address_redacted"] = True
+        _clear_address(row)
+    if row.get("status") == "declined" and not row.get("address_redacted"):
+        _clear_address(row)
+    created = row.get("created_at")
+    if not delivered and created and not row.get("address_redacted") and now >= _now(created) + timedelta(days=30):
+        _clear_address(row)
     kind = reminder_kind(row, now=now)
     if kind == "7" and not row.get("reminder_7_sent"):
         row["reminder_7_sent"] = True

@@ -132,6 +132,7 @@ def apply(
         founding_number=None,
         attribution={"first": touch.first_of(touch_state), "last": touch.last_of(touch_state)},
         age_confirmed=bool(age_confirmed),
+        age_confirmed_at=utcnow() if age_confirmed else None,
         marketing_consent=bool(consent),
         email_marketing_consent=bool(email_consent),
         business_name=business_name.strip() or None,
@@ -310,6 +311,7 @@ def join_with_invite(
     terms_accepted: bool = False,
     pilot_terms_accepted: bool = False,
     email_consent: bool = False,
+    authority_confirmed: bool = False,
     ip: Optional[str] = None,
     user_agent: Optional[str] = None,
 ) -> dict:
@@ -324,6 +326,8 @@ def join_with_invite(
         raise HTTPException(status_code=422, detail=blocked)
     if not terms_accepted or not pilot_terms_accepted:
         raise HTTPException(status_code=422, detail="Please tick both required boxes to continue")
+    if opened["role"] == "seller" and not authority_confirmed:
+        raise HTTPException(status_code=422, detail="Confirm everyone you invite to this supplier account is 18 or over.")
     invite = _invite_by_code(code)
     cleaned = email.strip().lower()
     if opened["role"] == "seller":
@@ -349,7 +353,17 @@ def join_with_invite(
             password_confirm=password,
             shop_id=subject_id,
         )
-        _stamp_account("seller", subject_id, touch_state, code, opened, age_confirmed=True, marketing_consent=consent, email_consent=email_consent)
+        _stamp_account(
+            "seller",
+            subject_id,
+            touch_state,
+            code,
+            opened,
+            age_confirmed=True,
+            marketing_consent=consent,
+            email_consent=email_consent,
+            authority_confirmed=True,
+        )
     else:
         creator_id = str(uuid.uuid4())
         active = [part.strip().lower() for part in categories.split(",") if part.strip()] or ["other"]
@@ -616,7 +630,7 @@ def _gates() -> dict:
     return counts
 
 
-def _stamp_account(role, subject_id, touch_state, code, opened, *, age_confirmed: bool, marketing_consent: bool = False, email_consent: bool = False) -> None:
+def _stamp_account(role, subject_id, touch_state, code, opened, *, age_confirmed: bool, marketing_consent: bool = False, email_consent: bool = False, authority_confirmed: bool = False) -> None:
     if db.configured():
         with db.session_scope() as session:
             row = session.get(Shop if role == "seller" else Creator, subject_id)
@@ -629,8 +643,12 @@ def _stamp_account(role, subject_id, touch_state, code, opened, *, age_confirmed
                 row.signup_channel = opened["channel"]
             row.marketing_consent = bool(marketing_consent)
             row.email_marketing_consent = bool(email_consent)
+            if age_confirmed:
+                row.age_confirmed = True
+                row.age_confirmed_at = utcnow()
+            if authority_confirmed:
+                row.authority_confirmed_at = utcnow()
             if role == "creator":
-                row.age_confirmed = age_confirmed
                 row.founding_number = opened["founding_number"]
                 row.plan_tier = billing_config.PILOT_COHORTS[opened["cohort"]]["pilot_tier"]
                 row.plan_status = "trial"
@@ -649,8 +667,12 @@ def _stamp_account(role, subject_id, touch_state, code, opened, *, age_confirmed
         row.signup_channel = opened["channel"]
     row.marketing_consent = bool(marketing_consent)
     row.email_marketing_consent = bool(email_consent)
+    if age_confirmed:
+        row.age_confirmed = True
+        row.age_confirmed_at = utcnow()
+    if authority_confirmed:
+        row.authority_confirmed_at = utcnow()
     if role == "creator":
-        row.age_confirmed = age_confirmed
         row.founding_number = opened["founding_number"]
         row.plan_tier = billing_config.PILOT_COHORTS[opened["cohort"]]["pilot_tier"]
         row.plan_status = "trial"
@@ -752,6 +774,7 @@ def _save_application(row) -> None:
                     founding_number=row.founding_number,
                     attribution=row.attribution,
                     age_confirmed=row.age_confirmed,
+                    age_confirmed_at=getattr(row, "age_confirmed_at", None),
                     marketing_consent=row.marketing_consent,
                     email_marketing_consent=row.email_marketing_consent,
                     business_name=row.business_name,

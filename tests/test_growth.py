@@ -18,10 +18,12 @@ def test_landing_copy_is_approved_and_privacy_stays_draft(monkeypatch):
     assert creators.status_code == 200
     assert "Find products you genuinely rate." in creators.text
     assert "Request your invite" in creators.text
-    assert "Sell more. Earn more. Matched with care." in creators.text
+    assert "Matched with care." in creators.text
+    assert "Sell more" not in creators.text
+    assert "Earn more" not in creators.text
     assert "Draft" not in creators.text
     assert "sign up free" not in creators.text.lower()
-    assert "Sell more through the right Creatrs." in sellers.text
+    assert "Hand-picked Creatrs. Your store, your customer. No cut of your sales." in sellers.text
     assert "Apply for a pilot place" in sellers.text
     assert "Foundr number" in creators.text
     assert "48-hour early access is earned at Trendsettr and Headlinr." in creators.text
@@ -62,7 +64,9 @@ def test_first_touch_is_not_overwritten(monkeypatch):
     assert cookie.index("tiktok") < cookie.index("meta")
 
 
-def test_public_creator_login_requires_an_invite():
+def test_public_creator_login_requires_an_invite(monkeypatch):
+    from tests.test_admin import admin_session
+
     response = client.post(
         "/onboard-influencer",
         json={
@@ -72,8 +76,8 @@ def test_public_creator_login_requires_an_invite():
             "email": "open@example.com",
             "password": "correct horse battery",
             "age_confirmed": True,
-            "date_of_birth": "1990-01-01",
         },
+        headers=admin_session(monkeypatch),
     )
     assert response.status_code == 422
     assert "invite-only" in response.json()["detail"]
@@ -163,14 +167,14 @@ def test_signed_in_consent_revocation_updates_the_account(monkeypatch):
     csrf = client.get("/admin", headers=admin).text.split('name="csrf-token" content="', 1)[1].split('"', 1)[0]
     client.post(
         f"/admin/api/shops/{shop['id']}/login",
-        json={"csrf_token": csrf, "email": "consent@example.com", "password": "password-pass", "password_confirm": "password-pass"},
+        json={"csrf_token": csrf, "email": "consent@example.com", "password": "correct horse battery", "password_confirm": "correct horse battery"},
         headers=admin,
     )
     login = client.get("/seller")
     token = login.text.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
     signed = client.post(
         "/seller/login",
-        data={"email": "consent@example.com", "password": "password-pass", "csrf_token": token},
+        data={"email": "consent@example.com", "password": "correct horse battery", "csrf_token": token},
         follow_redirects=False,
     )
     cookie = {"Cookie": signed.headers["set-cookie"].split(";", 1)[0]}

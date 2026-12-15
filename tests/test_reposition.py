@@ -19,7 +19,8 @@ def test_tiktok_shop_is_not_offered_to_suppliers(monkeypatch):
     logged = _login()
     assert logged.status_code == 200
     page = client.get("/pilot-sellers")
-    assert "TikTok Shop and Shopify Collabs settlement: Coming soon." in page.text
+    assert "You set the commission and pay it only on confirmed sales, settled directly." in page.text
+    assert "TikTok Shop and Shopify Collabs settlement" not in page.text
     assert "Find, agree and manage every collab in one place. No cut of your sales." in page.text
     assert "Find, agree and track every collab" not in page.text
     try:
@@ -100,9 +101,31 @@ def test_sold_via_is_saved_on_the_product_edit_page(monkeypatch):
 
 def test_pilot_survey_answers_are_in_the_admin_csv(monkeypatch):
     _setup(monkeypatch)
+    import auth
+
+    admin = _cookie_header(_login())
+    shop = client.post("/shops", json={"name": "Survey Shop"}, headers=admin).json()
+    token = auth.issue_form_token("admin")
+    created = client.post(
+        f"/admin/api/shops/{shop['id']}/login",
+        json={"csrf_token": token, "email": "survey@example.com", "password": "correct horse battery", "password_confirm": "correct horse battery"},
+        headers=admin,
+    )
+    assert created.status_code == 200
+    page = client.get("/seller")
+    csrf = page.text.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
+    signed = client.post(
+        "/seller/login",
+        data={"email": "survey@example.com", "password": "correct horse battery", "csrf_token": csrf},
+        follow_redirects=False,
+    )
+    cookie = {"Cookie": signed.headers["set-cookie"].split(";", 1)[0]}
+    logged_out = client.post("/pilot/survey", data={"tiktok_shop_2027": "yes", "pay_for_matches": "yes", "stay_paid": "yes"})
+    assert logged_out.status_code == 401
     saved = client.post(
         "/pilot/survey",
         data={"tiktok_shop_2027": "unsure", "pay_for_matches": "yes", "stay_paid": "no"},
+        headers=cookie,
     )
     assert saved.status_code == 200
     assert "Saved" in saved.text
@@ -132,7 +155,7 @@ def test_influencr_sorts_above_contributr_after_score():
 def test_support_lines_keep_the_approved_headlines():
     sellers = site_copy.landing_html("seller")
     creatrs = site_copy.landing_html("creator")
-    assert "Sell more through the right Creatrs." in sellers
+    assert "Hand-picked Creatrs. Your store, your customer. No cut of your sales." in sellers
     assert "Carefully selected, then matched." in sellers
     assert "Your store, your customer. Creatrs share a link or code that sends buyers to your own site, from any app." in sellers
     assert "Find products you genuinely rate." in creatrs

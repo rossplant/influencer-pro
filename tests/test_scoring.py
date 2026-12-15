@@ -46,7 +46,7 @@ def test_exclusions_remove_the_creator_and_say_why():
     )
     assert [row["creator"]["handle"] for row in result["matches"]] == ["@strong"]
     reasons = {row["handle"]: " ".join(row["reasons"]) for row in result["excluded"]}
-    assert "Shop blocked this creator." in reasons["@blocked"]
+    assert "Shop blocked this Creatr." in reasons["@blocked"]
     assert "Excluded category: home." in reasons["@cat"]
     assert "Excluded claim:" in reasons["@claim"]
     assert "Excluded tag: cotton." in reasons["@tag"]
@@ -110,6 +110,9 @@ def test_accept_and_decline_and_stored_exclusions(tmp_path, monkeypatch):
     from tests.test_persistence import use_database
 
     use_database(tmp_path, monkeypatch)
+    from tests.test_admin import admin_session
+
+    admin = admin_session(monkeypatch)
     shop = client.post("/shops", json={"name": "Decisions", "is_underserved": True}).json()
     onboard = client.post(
         "/onboard-influencer",
@@ -123,6 +126,7 @@ def test_accept_and_decline_and_stored_exclusions(tmp_path, monkeypatch):
             "engagement_rate": 0.05,
             "est_conversion_rate": 0.02,
         },
+        headers=admin,
     ).json()
     blocked = {
         "handle": "@blocked",
@@ -178,6 +182,9 @@ def test_memory_accept_stamps_the_creator_and_rejects_a_second_decision(monkeypa
 
     monkeypatch.delenv("DATABASE_URL", raising=False)
     main.init_storage()
+    from tests.test_admin import admin_session
+
+    admin = admin_session(monkeypatch)
     shop = client.post("/shops", json={"name": "Memory"}).json()
     onboard = client.post(
         "/onboard-influencer",
@@ -188,6 +195,7 @@ def test_memory_accept_stamps_the_creator_and_rejects_a_second_decision(monkeypa
             "active_categories": ["home"],
             "platforms": ["tiktok"],
         },
+        headers=admin,
     ).json()
     matched = client.post(
         "/match",

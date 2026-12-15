@@ -104,7 +104,7 @@ def test_billing_page_when_stripe_is_unset(monkeypatch):
     page = client.get("/creator/billing")
     assert page.status_code == 200
     assert "Sign in" in page.text
-    assert client.get("/").json()["version"] == "0.28.0"
+    assert client.get("/health").json()["version"] == "0.29.0"
 
 
 def test_checkout_uses_lookup_key_and_refuses_live_keys(monkeypatch):
@@ -123,14 +123,14 @@ def test_checkout_uses_lookup_key_and_refuses_live_keys(monkeypatch):
     csrf = client.get("/admin", headers=admin).text.split('name="csrf-token" content="', 1)[1].split('"', 1)[0]
     client.post(
         f"/admin/api/shops/{shop['id']}/login",
-        json={"csrf_token": csrf, "email": "bill@example.com", "password": "password-pass", "password_confirm": "password-pass"},
+        json={"csrf_token": csrf, "email": "bill@example.com", "password": "correct horse battery", "password_confirm": "correct horse battery"},
         headers=admin,
     )
     login = client.get("/seller")
     token = login.text.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
     signed = client.post(
         "/seller/login",
-        data={"email": "bill@example.com", "password": "password-pass", "csrf_token": token},
+        data={"email": "bill@example.com", "password": "correct horse battery", "csrf_token": token},
         follow_redirects=False,
     )
     cookie = {"Cookie": signed.headers["set-cookie"].split(";", 1)[0]}
