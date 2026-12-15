@@ -22,12 +22,12 @@ import taxonomy
 
 MAX_CSV_BYTES = 1_048_576
 MAX_CSV_ROWS = 500
-CSV_COLUMNS = ("title", "url", "price", "category", "image_url", "commission")
+CSV_COLUMNS = ("title", "url", "price", "category", "image_url", "commission", "samples")
 TEMPLATE_CSV = (
-    "title,url,price,category,image_url,commission\n"
-    "Stoneware bowl,https://example.com/bowl,42,home,https://example.com/bowl.jpg,15\n"
-    "Linen napkin,https://example.com/napkin,18,home,https://example.com/napkin.jpg,10\n"
-    "Oak board,https://example.com/board,64,home,https://example.com/board.jpg,12\n"
+    "title,url,price,category,image_url,commission,samples\n"
+    "Stoneware bowl,https://example.com/bowl,42,home,,15,yes\n"
+    "Linen napkin,https://example.com/napkin,18,home,,10,no\n"
+    "Oak board,https://example.com/board,64,home,,12,yes\n"
 )
 
 PRODUCTS_COPY = (
@@ -261,6 +261,8 @@ def normalise_import_row(raw: dict) -> dict:
         else:
             if commission < 0 or commission > 100:
                 errors.append("Commission must be between 0 and 100")
+    samples_text = _text(raw.get("samples") or raw.get("samples_enabled")).lower()
+    samples_enabled = samples_text in {"yes", "y", "true", "1", "available"}
     return {
         "ok": not errors,
         "error": "; ".join(errors),
@@ -272,6 +274,7 @@ def normalise_import_row(raw: dict) -> dict:
         "image_url": http_url(image) if image and http_url(image) else "",
         "commission": commission,
         "commission_text": commission_text,
+        "samples_enabled": samples_enabled,
     }
 
 

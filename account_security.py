@@ -41,13 +41,17 @@ def _decrypt(stored: str) -> bytes:
     return _fernet().decrypt(stored.encode("utf-8"))
 
 
+def _secret_text(raw: bytes) -> str:
+    return base64.b32encode(raw).decode("utf-8").rstrip("=")
+
+
 def pending_secret(role: str, email: str) -> str:
     """The setup key, while the authenticator is not confirmed yet."""
     row = _find(role, email)
     if row is None or row.get("enabled"):
         return ""
     try:
-        return _decrypt(row["secret_enc"]).decode("utf-8")
+        return _secret_text(_decrypt(row["secret_enc"]))
     except Exception:
         return ""
 
@@ -97,7 +101,7 @@ def start_factor(role: str, email: str) -> dict:
     """Create a pending authenticator secret. It is not enabled until confirm."""
     secret = secrets.token_bytes(20)
     row = _upsert(role, email.strip().lower(), _encrypt(secret), [], enabled=False)
-    return {"secret": base64.b32encode(secret).decode("utf-8").rstrip("="), "id": row["id"]}
+    return {"secret": _secret_text(secret), "id": row["id"]}
 
 
 def confirm_factor(role: str, email: str, code: str) -> list[str]:
@@ -196,11 +200,16 @@ def reject_unenrolled_admin(request) -> None:
         raise HTTPException(status_code=403, detail="Turn on an authenticator app before using admin tools.")
 
 
-def begin_enrolment(role: str, email: str, code: str = "") -> dict:
-    """Start setup. Replacing an authenticator that is already on needs a current code."""
+def begin_enrolment(role: str, email: str, code: str = "", *, restart: bool = False) -> dict:
+    """Start setup. A pending key stays until it is confirmed or explicitly restarted."""
     changed = factor_enabled(role, email)
     if changed and not code_ok(role, email, code):
         raise ValueError("Enter the code from your authenticator app")
+    if not changed and not restart:
+        existing = pending_secret(role, email)
+        row = _find(role, email)
+        if existing and row is not None:
+            return {"secret": existing, "id": row["id"], "changed": False}
     started = start_factor(role, email)
     started["changed"] = changed
     return started

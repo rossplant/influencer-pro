@@ -121,9 +121,13 @@ TEMPLATES = {
         "subject": "A new match is ready",
         "body": "A match for {product} is ready. Open Matches to see the brief, the link and the code.",
     },
+    "sample_requested": {
+        "subject": "{handle} requested a sample of {product}",
+        "body": "{handle} requested a sample of {product}. Open Samples to approve or decline it.\n{url}",
+    },
     "sample_accepted": {
         "subject": "Your sample request was accepted",
-        "body": "The supplier accepted your sample request for {product}. The address you gave is now shared with them.",
+        "body": "The supplier accepted your sample request for {product}. The address you gave is now shared with them.\n{url}",
     },
     "statement_ready": {
         "subject": "Your commission statement is ready",
@@ -133,7 +137,7 @@ TEMPLATES = {
         "subject": "Quality standard missed for {month}",
         "body": (
             "Last month missed the quality standard. {standard} "
-            "One more month in a row removes earned status. You can request a review from Home."
+            "You have one month's notice before your tier drops by one step. You can request a review from Home."
         ),
     },
     "growth_step_2_days": {
@@ -312,7 +316,31 @@ def record_invite_opt_out(email: str) -> None:
                 session.add(InviteOptOut(email=wanted))
 
 
-HTML_MAIL = {"password_reset", "admin_password_reset", "new_device", "authenticator_changed"}
+MAIL_BUTTONS = {
+    "sample_requested": "Open samples",
+    "sample_accepted": "My samples",
+    "sample_due_7": "My samples",
+    "sample_due_2": "My samples",
+    "new_match": "Open matches",
+    "statement_ready": "Open statements",
+    "password_reset": "Reset password",
+    "admin_password_reset": "Reset password",
+    "new_device": "Review security",
+    "authenticator_changed": "Review security",
+    "signup_verification": "Confirm email",
+    "approval": "Open invite",
+    "invite": "Open invite",
+    "pilot_ending": "Open billing",
+    "first_charge_7_days": "Open billing",
+    "first_charge_2_days": "Open billing",
+    "annual_renewal_14_days": "Open billing",
+    "discount_ending_14_days": "Open billing",
+    "growth_step_7_days": "Open billing",
+    "growth_step_2_days": "Open billing",
+    "converted": "Open billing",
+    "quality_warning": "Request a review",
+    "supplier_badge_notice": "Open home",
+}
 
 
 def branded_html(*, title: str, text: str, button: str = "", url: str = "", html_text: str = "", footer: bool = False) -> str:
@@ -344,11 +372,11 @@ def branded_html(*, title: str, text: str, button: str = "", url: str = "", html
 
 
 def html_for(template_key: str, text: str, values: dict) -> Optional[str]:
-    if template_key not in HTML_MAIL:
+    if template_key not in TEMPLATES:
         return None
     url = str(values.get("url") or "")
-    supplier = bool(values.get("supplier"))
-    button = ""
+    supplier = bool(values.get("supplier")) or template_key == "sample_requested"
+    button = str(values.get("button") or "")
     html_text = ""
     visible = text
     if template_key == "password_reset" and url:
@@ -367,6 +395,11 @@ def html_for(template_key: str, text: str, values: dict) -> Optional[str]:
         link = f'<a href="{reset}" style="color:#C2127F">reset your password</a>' if reset else "reset your password"
         html_text = f'<p style="color:#0D0B18">Your Plantr Collab account was used on a new device at {when}. If this was not you, {link}.</p>'
         visible = ""
+    elif url and url in visible:
+        visible = visible.replace(url, "").strip()
+        button = button or MAIL_BUTTONS.get(template_key, "")
+    elif url:
+        button = button or MAIL_BUTTONS.get(template_key, "")
     return branded_html(
         title=TEMPLATES[template_key]["subject"].split("{")[0].strip() or "Plantr Collab",
         text=visible,
@@ -389,6 +422,8 @@ def send(template_key: str, to_email: str, **values) -> dict:
         )
     else:
         spec = TEMPLATES[template_key]
+        values.setdefault("url", "")
+        values.setdefault("button", "")
         subject = spec["subject"].format(**values)
         body = spec["body"].format(**values)
         html_body = html_for(template_key, body, values)

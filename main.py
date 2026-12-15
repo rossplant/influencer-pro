@@ -1928,12 +1928,74 @@ def _email_match(item_id: str) -> None:
         emailer.send("new_match", address, product=title)
 
 
-def _email_sample_accepted(row: dict) -> None:
+def _email_for_shop(shop_id: str) -> str:
+    if not shop_id:
+        return ""
+    if db.configured():
+        from sqlalchemy import select
+
+        from models import PortalAccount
+
+        with db.session_scope() as session:
+            row = session.scalar(select(PortalAccount).where(PortalAccount.shop_id == shop_id, PortalAccount.role == "seller"))
+            return "" if row is None else row.email
+    for row in db.memory_portal_accounts:
+        if getattr(row, "role", "") == "seller" and getattr(row, "shop_id", None) == shop_id:
+            return row.email
+    return ""
+
+
+def _creator_handle(creator_id: str) -> str:
+    if db.configured():
+        from models import Creator
+
+        with db.session_scope() as session:
+            creator = session.get(Creator, creator_id)
+            return creator.handle if creator is not None and creator.handle else "A Creatr"
+    record = db.memory_creators.get(creator_id)
+    if isinstance(record, dict) and record.get("handle"):
+        return str(record["handle"])
+    stored = db.memory_creator_objects.get(creator_id)
+    return str(getattr(stored, "handle", "") or "A Creatr")
+
+
+def _sample_title(row: dict) -> str:
+    import samples as sample_flow
+
+    return str(row.get("product_title") or sample_flow._product_title(str(row.get("product_id") or "")) or "this product")
+
+
+def _email_sample_requested(row: dict, request: Request) -> None:
+    import emailer
+
+    address = _email_for_shop(str(row.get("shop_id") or ""))
+    if not address:
+        return
+    base = billing_config.public_base_url(request)
+    emailer.send(
+        "sample_requested",
+        address,
+        handle=_creator_handle(str(row.get("creator_id") or "")),
+        product=_sample_title(row),
+        url=f"{base}/seller/samples",
+        button="Open samples",
+        supplier=True,
+    )
+
+
+def _email_sample_accepted(row: dict, request: Request) -> None:
     import emailer
 
     address = _email_for_creator(str(row.get("creator_id") or ""))
     if address:
-        emailer.send("sample_accepted", address, product=row.get("product_title") or "your sample")
+        base = billing_config.public_base_url(request)
+        emailer.send(
+            "sample_accepted",
+            address,
+            product=_sample_title(row),
+            url=f"{base}/creator/samples",
+            button="My samples",
+        )
 
 
 @app.post("/seller/shortlist-items/{item_id}/accept")
@@ -2152,6 +2214,11 @@ def _authenticator_body(role: str, session: dict, secret: str) -> str:
           <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
           <button type="submit">Confirm authenticator</button>
         </form>
+        <form method="post" action="/{role}/security/start">
+          <input type="hidden" name="csrf_token" value="{token}">
+          <input type="hidden" name="restart" value="yes">
+          <button class="secondary" type="submit">Start again</button>
+        </form>
         """
     return f"""
     <h1>Authenticator app</h1>
@@ -2176,7 +2243,12 @@ async def security_start(request: Request):
     import account_security
 
     try:
-        started = account_security.begin_enrolment(role, session["email"], str(form.get("code") or ""))
+        started = account_security.begin_enrolment(
+            role,
+            session["email"],
+            str(form.get("code") or ""),
+            restart=str(form.get("restart") or "") == "yes",
+        )
     except ValueError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     if started.get("changed"):
@@ -2223,7 +2295,11 @@ async def security_confirm(request: Request):
         supplier=role == "seller",
     )
     listed = "".join(f"<li>{html.escape(code)}</li>" for code in codes)
-    body = f"<h1>Recovery codes</h1><p>Save these. Each works once.</p><ul>{listed}</ul>"
+    home = "/seller" if role == "seller" else "/creator"
+    body = (
+        f"<h1>Recovery codes</h1><p>Save these. Each works once.</p><ul>{listed}</ul>"
+        f"<form method='get' action='{home}'><button type='submit'>Continue</button></form>"
+    )
     renderer = portal.render_seller if role == "seller" else portal.render_creator
     return renderer(session, "security", base_url=billing_config.public_base_url(request), security_html=body)
 
@@ -2320,6 +2396,7 @@ async def creator_sample_create(request: Request, _: None = Depends(rate_limit_p
         )
         page.status_code = exc.status_code
         return page
+    _email_sample_requested(row, request)
     return RedirectResponse(f"/creator/samples/{row['id']}", status_code=303)
 
 
@@ -2406,7 +2483,7 @@ async def seller_sample_approve(sample_id: str, request: Request, _: None = Depe
     import samples as sample_flow
 
     row = sample_flow.decide(sample_id, session["subject_id"], approved=True)
-    _email_sample_accepted(row)
+    _email_sample_accepted(row, request)
     return RedirectResponse("/seller/samples", status_code=303)
 
 

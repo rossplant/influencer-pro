@@ -124,10 +124,15 @@ def register(app, require_admin) -> None:
         form = await request.form()
         if str(form.get("choice") or "") == "out":
             emailer.record_invite_opt_out(address)
-            body = "<h1>Opt out</h1><p>You've opted out of Plantr Collab invites.</p>" + _opt_out_form(
-                token, "Changed your mind?"
-            )
-            return HTMLResponse(brand_ui.document("Opt out", body))
+            safe = html.escape(token)
+            body = f"""
+            <h1>You've opted out</h1>
+            <p>This address will not get Plantr Collab invites.</p>
+            <form method="post" action="/invite/opt-out/{safe}">
+              <button type="submit" name="choice" value="in">Opt back in</button>
+            </form>
+            """
+            return HTMLResponse(brand_ui.document("Opted out", body))
         emailer.clear_invite_opt_out(address)
         body = "<h1>Still subscribed</h1><p>This address stays on the invite list.</p>" + _opt_out_form(
             token, "You can still opt out."

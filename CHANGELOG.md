@@ -17,6 +17,9 @@ Journey fixes from the staging dry run. Stripe stays sandbox only. This does not
 - A new supplier Home is short. The review form is on its own page, and only when a month was missed.
 - Listing Studio stays out of the menu when the image and text services are not configured.
 - Supplier tabs are Home, Catalogue, Collabs, Samples and Menu. Creatr tabs are Home, Matches, Links, Statements and Menu. Creatrs have My samples. Help is hello@plantr-collab.com.
+- A Creatr sample request emails the supplier. The accepted email names the product and links to My samples. Transactional mail uses the branded template.
+- Reloading authenticator setup keeps the same key until it is confirmed or started again. Sample rows show the product name. What it is and Who it is for are saved. The catalogue CSV has a samples column.
+- After opting out, the page shows the confirmation and an opt-back-in link. Pilot checkout is free until 20 January 2027, then PILOTGROWTH at A$39.50 for 3 months, then A$79. Creatr plans are also free until 20 January 2027.
 
 ## 0.29.0
 

@@ -256,8 +256,7 @@ def save_product(
             attributes["url"] = destination
         elif "url" in attributes:
             attributes.pop("url", None)
-        if (fact_what or "").strip() or (fact_who or "").strip():
-            attributes["key_facts"] = {"what": (fact_what or "").strip(), "who": (fact_who or "").strip()}
+        attributes["key_facts"] = {"what": (fact_what or "").strip(), "who": (fact_who or "").strip()}
         attributes["selling_fast"] = bool(selling_fast)
         attributes["samples_enabled"] = bool(samples_enabled)
         if (promo_rate or "").strip():
@@ -586,6 +585,22 @@ def _supplier_badge_links(shop_id: str) -> str:
     return " ".join(links)
 
 
+def _product_photo(url) -> str:
+    """A branded block when there is no picture, or the address is only an example."""
+    text = str(url or "").strip()
+    host = ""
+    if text:
+        from urllib.parse import urlparse
+
+        host = urlparse(text).netloc.lower()
+    if not text or host == "example.com" or host.endswith(".example.com") or host.endswith(".example"):
+        return (
+            '<div class="photo-placeholder" role="img" aria-label="No product picture" '
+            'style="width:160px;height:160px;border-radius:16px;background:#C2127F"></div>'
+        )
+    return f"<img src='{html.escape(text)}' alt='' width='160' height='160'>"
+
+
 def _match_label(score) -> str:
     try:
         value = float(score)
@@ -609,7 +624,7 @@ def render_seller(session: Optional[dict], page: str, *, base_url: str = "", **d
     banner = ""
     if session.get("impersonator"):
         banner = "<p class='banner'>Viewing as this shop.</p>"
-    if data["locked"] and page != "profile":
+    if data["locked"] and page not in {"profile", "billing"}:
         banner += f"<p class='banner'>{html.escape(stripe_billing.SUBSCRIBE_PROMPT)}</p>"
     studio = _listing_studio_link()
     badges = _supplier_badge_links(shop.get("id") or "")
@@ -640,7 +655,7 @@ def render_creator(session: Optional[dict], page: str, *, base_url: str = "", **
     csrf = html.escape(session["csrf"])
     data["locked"] = not stripe_billing.commerce_open("creator", session["subject_id"])
     banner = "<p class='banner'>Viewing as this Creatr.</p>" if session.get("impersonator") else ""
-    if data["locked"] and page not in {"profile", "links"}:
+    if data["locked"] and page not in {"profile", "links", "billing"}:
         banner += f"<p class='banner'>{html.escape(stripe_billing.SUBSCRIBE_PROMPT)}</p>"
     tabs = """
       <a href="/creator">Home</a>
@@ -831,6 +846,7 @@ def _products_page(shop: dict, csrf: str, data: dict) -> str:
     if not data.get("locked"):
         commission = edit.get("commission_rate")
         commission_value = "" if commission is None else str(commission)
+        facts = (edit.get("attributes") or {}).get("key_facts") or {}
         form = f"""
         <h2>{'Edit' if edit else 'Add'} product</h2>
         <form method="post" action="/seller/products">
@@ -846,8 +862,8 @@ def _products_page(shop: dict, csrf: str, data: dict) -> str:
           <label>Commission percent <input name="commission" value="{html.escape(commission_value)}" required></label>
           <label>Promo commission % for 7 to 30 days (optional) <input name="promo_rate" value=""></label>
           <label>Promo length in days <input name="promo_days" inputmode="numeric" placeholder="14"></label>
-          <label>What it is <input name="fact_what" value=""></label>
-          <label>Who it is for <input name="fact_who" value=""></label>
+          <label>What it is <input name="fact_what" value="{html.escape(str(facts.get('what') or ''))}"></label>
+          <label>Who it is for <input name="fact_who" value="{html.escape(str(facts.get('who') or ''))}"></label>
           <label><input type="checkbox" name="selling_fast" value="yes"> Selling fast</label>
           <label><input type="checkbox" name="samples_enabled" value="yes" {"checked" if edit.get("attributes", {}).get("samples_enabled") else ""}> Samples are available for this product</label>
           <fieldset>
@@ -895,6 +911,7 @@ def _csv_preview(csrf: str, rows: list[dict]) -> str:
                 f'<input type="hidden" name="category_{index}" value="{html.escape(row.get("category") or "")}">'
                 f'<input type="hidden" name="image_url_{index}" value="{html.escape(row.get("image_url") or "")}">'
                 f'<input type="hidden" name="commission_{index}" value="{html.escape(row.get("commission_text") or "")}">'
+                f'<input type="hidden" name="samples_{index}" value="{"yes" if row.get("samples_enabled") else ""}">'
             )
         body.append(
             "<tr>"
@@ -935,6 +952,7 @@ def _csv_details(csrf: str, rows: list[dict], error: str) -> str:
               <input type="hidden" name="price_{index}" value="{html.escape(row.get('price_text') or '')}">
               <input type="hidden" name="category_{index}" value="{html.escape(row.get('category') or '')}">
               <input type="hidden" name="image_url_{index}" value="{html.escape(row.get('image_url') or '')}">
+              <input type="hidden" name="samples_{index}" value="{'yes' if row.get('samples_enabled') else ''}">
               <label>Why you chose it <textarea name="why_chosen_{index}" required>{html.escape(row.get('why_chosen') or '')}</textarea></label>
               <label>Value for Creatrs <textarea name="value_to_creators_{index}" required>{html.escape(row.get('value_to_creators') or '')}</textarea></label>
               <label>Commission percent <input name="commission_{index}" value="{html.escape(row.get('commission_text') or '')}" required></label>
@@ -979,6 +997,7 @@ def _picked_rows(form, *, all_rows: bool = False) -> list[dict]:
             "category": form.get(f"category_{index}"),
             "image_url": form.get(f"image_url_{index}"),
             "commission": form.get(f"commission_{index}"),
+            "samples": form.get(f"samples_{index}"),
         }
         parsed = catalogue.normalise_import_row(raw)
         if not parsed["ok"]:
@@ -1013,6 +1032,7 @@ def save_imported_products(shop_id: str, rows: list[dict], *, as_draft: bool) ->
             image_url=row.get("image_url") or "",
             source="csv",
             as_draft=as_draft,
+            samples_enabled=bool(row.get("samples_enabled")),
         )
     return len(rows)
 
@@ -1307,10 +1327,7 @@ def _creator_body(page: str, profile: dict, csrf: str, *, base_url: str = "", **
                     f"<input type='hidden' name='csrf_token' value='{csrf}'>"
                     "<button type='submit'>Accept offer</button></form>"
                 )
-            photo = ""
-            image = offer.get("image_url")
-            if image:
-                photo = f"<img src='{html.escape(str(image))}' alt='' width='160' height='160'>"
+            photo = _product_photo(offer.get("image_url"))
             badges = []
             if offer.get("selling_fast"):
                 badges.append("Selling fast")

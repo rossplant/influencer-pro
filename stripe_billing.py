@@ -68,19 +68,17 @@ def client():
 
 
 def pilot_trial_end(role: str, subject_id: str) -> Optional[int]:
-    """Free until the shared pilot end. Stripe needs the trial to end at least 48 hours ahead."""
+    """No charge before 20 January 2027. Stripe needs the trial to end at least 48 hours ahead."""
     from datetime import timedelta
 
-    account = _account(role, subject_id) or {}
-    slug = str(account.get("signup_campaign") or "")
-    if slug not in billing_config.PILOT_COHORTS:
+    account = _account(role, subject_id)
+    if account is None:
         return None
-    import pilots
-
-    cohort = pilots._cohort(slug)
-    end = None if cohort is None else getattr(cohort, "ends_at", None)
-    if end is None:
-        return None
+    if role == "seller":
+        slug = str(account.get("signup_campaign") or "")
+        if slug not in billing_config.PILOT_COHORTS and not account.get("is_pilot"):
+            return None
+    end = billing_config.pilot_end()
     if end.tzinfo is None:
         from datetime import timezone
 

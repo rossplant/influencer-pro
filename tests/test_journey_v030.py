@@ -4,7 +4,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+import account_security
+import billing_config
+import catalogue
 import db
+import emailer
+import portal
 import recognition
 import services
 import stripe_billing
@@ -256,3 +261,129 @@ def test_opt_out_waits_for_a_choice_and_can_be_reversed(monkeypatch):
     restored = app.post(f"/invite/opt-out/{token}", data={"choice": "in"})
     assert emailer.invite_opted_out("journey@example.com") is False
     assert "Still subscribed" in restored.text
+    again = app.post(f"/invite/opt-out/{token}", data={"choice": "out"})
+    assert "You've opted out" in again.text
+    assert "Opt back in" in again.text
+    assert ">Opt out<" not in again.text
+    assert "Keep me subscribed" not in again.text
+
+
+def test_sample_request_email_is_branded_and_names_the_product():
+    body = emailer.TEMPLATES["sample_requested"]["body"].format(
+        handle="@ada", product="Stoneware bowl", url="https://preview.example/seller/samples"
+    )
+    page = emailer.html_for(
+        "sample_requested",
+        body,
+        {"handle": "@ada", "product": "Stoneware bowl", "url": "https://preview.example/seller/samples", "button": "Open samples", "supplier": True},
+    )
+    assert "#C2127F" in page
+    assert "@ada" in page
+    assert "Stoneware bowl" in page
+    assert "Open samples" in page
+    accepted = emailer.TEMPLATES["sample_accepted"]["body"].format(product="Stoneware bowl", url="https://preview.example/creator/samples")
+    accepted_html = emailer.html_for(
+        "sample_accepted",
+        accepted,
+        {"product": "Stoneware bowl", "url": "https://preview.example/creator/samples", "button": "My samples"},
+    )
+    assert "Stoneware bowl" in accepted_html
+    assert "for your sample" not in accepted_html
+    assert "My samples" in accepted_html
+    filler = {
+        "url": "https://preview.example/seller",
+        "handle": "@ada",
+        "product": "Lamp",
+        "ends": "20 January 2027",
+        "offer": "",
+        "charge_date": "20 January 2027",
+        "amount": "A$79",
+        "plan": "Growth",
+        "unit": "month",
+        "code": "PILOTGROWTH",
+        "tier": "Growth",
+        "when": "today",
+        "reset_url": "https://preview.example/seller/forgot",
+        "detail": "Your authenticator app changed.",
+        "notice": "A note",
+        "due": "20 January 2027",
+        "period": "2026-12",
+        "month": "2026-12",
+        "standard": "Post on time.",
+        "renews": "20 January 2028",
+        "button": "",
+    }
+    for key, spec in emailer.TEMPLATES.items():
+        text = spec["body"].format(**filler)
+        html_mail = emailer.html_for(key, text, filler)
+        assert html_mail
+        assert "#C2127F" in html_mail
+
+
+def test_pending_authenticator_key_survives_a_reload():
+    first = account_security.begin_enrolment("seller", "reload@example.com")
+    second = account_security.begin_enrolment("seller", "reload@example.com")
+    assert second["secret"] == first["secret"]
+    restarted = account_security.begin_enrolment("seller", "reload@example.com", restart=True)
+    assert restarted["secret"] != first["secret"]
+    assert account_security.pending_secret("seller", "reload@example.com") == restarted["secret"]
+
+
+def test_key_facts_are_saved_and_samples_column_imports():
+    db.memory_shops["facts-shop"] = SimpleNamespace(id="facts-shop", name="Facts")
+    product_id = portal.save_product(
+        "facts-shop",
+        product_id="",
+        title="Reading lamp",
+        category="home",
+        price="40",
+        url="https://brand.example/lamp",
+        description="",
+        commission="15",
+        why_chosen="It is the lamp we want Creatrs to talk about",
+        value_to_creators="Simple to film on a side table",
+        fact_what="A small lamp",
+        fact_who="People who read at night",
+    )
+    stored = db.memory_products[product_id]
+    assert stored.attributes["key_facts"] == {"what": "A small lamp", "who": "People who read at night"}
+    page = portal._products_page({"id": "facts-shop"}, "tok", {"edit": portal._product_row(stored), "products": []})
+    assert 'name="fact_what" value="A small lamp"' in page
+    assert 'name="fact_who" value="People who read at night"' in page
+    parsed = catalogue.parse_product_csv(
+        b"title,url,price,category,image_url,commission,samples\nLamp,https://brand.example/lamp,40,home,,15,yes\n"
+    )
+    assert parsed[0]["samples_enabled"] is True
+    assert "samples" in catalogue.TEMPLATE_CSV.splitlines()[0]
+
+
+def test_pilot_checkout_charges_nothing_until_20_january(monkeypatch):
+    from tests.test_stripe import FakeStripe
+
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_placeholder")
+    monkeypatch.setenv("OPERATOR_LEGAL_NAME", "Plantr Test Pty Ltd")
+    fake = FakeStripe()
+    monkeypatch.setattr(stripe_billing, "client", lambda: fake)
+    monkeypatch.setattr(stripe_billing, "_portal_email", lambda role, subject_id: "pilot@example.com")
+    db.memory_shops["pilot-shop"] = SimpleNamespace(id="pilot-shop", is_pilot=True, signup_campaign="", subscription_status=None)
+    end = stripe_billing.pilot_trial_end("seller", "pilot-shop")
+    assert end == int(billing_config.pilot_end().timestamp())
+    stripe_billing.checkout(
+        role="seller",
+        subject_id="pilot-shop",
+        tier="growth",
+        interval="month",
+        success_url="https://pay.example/seller/billing",
+        cancel_url="https://pay.example/seller/billing",
+        trial_end=end,
+    )
+    created = fake.checkout.sessions.created[0]
+    assert created["subscription_data"]["trial_end"] == end
+    assert "discounts" not in created
+    message = created["custom_text"]["submit"]["message"]
+    assert "Free until 20 January 2027" in message
+    assert "PILOTGROWTH" in message
+    assert "A$39.50" in message
+    assert "then A$79" in message
+    db.memory_creator_objects["plain-creatr"] = SimpleNamespace(id="plain-creatr", signup_campaign="", founding_number=None)
+    assert stripe_billing.pilot_trial_end("creator", "plain-creatr") == end
